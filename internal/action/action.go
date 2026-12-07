@@ -413,12 +413,14 @@ func assembleInputs(cf *CLIFlags, env map[string]string) (map[string]any, map[st
 // (e.g. `base: header, activity, community, repositories`) onto the
 // per-section `chrome_*` toggles, as promised by the chrome plugin
 // metadata and docs/migration-to-go.md ("only replace the uses: line").
-// It only applies when no `chrome_*` key was given explicitly, so the
-// canonical namespace always wins. An empty `base:` (common upstream
-// idiom to suppress all sections) maps to nothing.
+// It only applies when no `chrome_*` section is enabled, so the
+// canonical namespace wins when used. Presence alone is not enough:
+// the GitHub Actions runner passes every declared input, so each
+// `chrome_*` key arrives as its `no` default. An empty `base:` (common
+// upstream idiom to suppress all sections) maps to nothing.
 func applyLegacyBaseCSV(inputs map[string]any, sources map[string]string) {
 	raw, ok := inputs["base"].(string)
-	if !ok || chrome.AnyChromeInputPresent(inputs) {
+	if !ok || len(chrome.ResolveBaseSections(inputs)) > 0 {
 		return
 	}
 	var mapped []string

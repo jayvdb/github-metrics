@@ -25,6 +25,11 @@ func TestApplyLegacyBaseCSV(t *testing.T) {
 			want: map[string]any{"chrome_metadata": "yes"},
 		},
 		{
+			name: "chrome defaults from the Actions runner do not block mapping",
+			in:   map[string]any{"base": "header", "chrome_header": "false", "chrome_metadata": "no"},
+			want: map[string]any{"chrome_header": "yes", "chrome_metadata": "no"},
+		},
+		{
 			name: "no base input",
 			in:   map[string]any{},
 			want: map[string]any{},
