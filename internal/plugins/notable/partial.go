@@ -146,11 +146,16 @@ func chipStats(c NotableContrib) []chipStat {
 	}
 	// Upstream's star gauge shows the user's weighted share of the
 	// repository's stars (all of them for maintainers) against the
-	// repository total. Its issue / pull gauges count the user's own
-	// issues / pull requests per repository, which this port does not
-	// collect, so they are not drawn.
+	// repository total; the issue / pull gauges show the issues / pull
+	// requests the user opened against the repository totals.
 	if c.Stars > 0 {
 		stats = append(stats, chipStat{float64(c.Stars) / float64(max(c.StargazerCount, 1)), partials.FormatCount(int64(c.Stars)), starsIcon})
+	}
+	if c.UserIssues > 0 {
+		stats = append(stats, chipStat{float64(c.UserIssues) / float64(max(c.Issues, 1)), strconv.Itoa(c.UserIssues), issuesIcon})
+	}
+	if c.UserPulls > 0 {
+		stats = append(stats, chipStat{float64(c.UserPulls) / float64(max(c.Pulls, 1)), strconv.Itoa(c.UserPulls), pullsIcon})
 	}
 	return stats
 }

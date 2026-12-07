@@ -1585,6 +1585,158 @@ func __marshalUserListsUserListsUserListConnectionNodesUserListItemsUserListItem
 	}
 }
 
+// UserNotableIssuesResponse is returned by UserNotableIssues on success.
+type UserNotableIssuesResponse struct {
+	User *UserNotableIssuesUser `json:"user"`
+}
+
+// GetUser returns UserNotableIssuesResponse.User, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesResponse) GetUser() *UserNotableIssuesUser { return v.User }
+
+// UserNotableIssuesUser includes the requested fields of the GraphQL type User.
+type UserNotableIssuesUser struct {
+	Issues *UserNotableIssuesUserIssuesIssueConnectionWithReactions `json:"issues"`
+}
+
+// GetIssues returns UserNotableIssuesUser.Issues, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesUser) GetIssues() *UserNotableIssuesUserIssuesIssueConnectionWithReactions {
+	return v.Issues
+}
+
+// UserNotableIssuesUserIssuesIssueConnectionWithReactions includes the requested fields of the GraphQL type IssueConnectionWithReactions.
+type UserNotableIssuesUserIssuesIssueConnectionWithReactions struct {
+	TotalCount int                                                                               `json:"totalCount"`
+	PageInfo   *UserNotableIssuesUserIssuesIssueConnectionWithReactionsPageInfo                  `json:"pageInfo"`
+	Nodes      []*UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactions `json:"nodes"`
+}
+
+// GetTotalCount returns UserNotableIssuesUserIssuesIssueConnectionWithReactions.TotalCount, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesUserIssuesIssueConnectionWithReactions) GetTotalCount() int {
+	return v.TotalCount
+}
+
+// GetPageInfo returns UserNotableIssuesUserIssuesIssueConnectionWithReactions.PageInfo, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesUserIssuesIssueConnectionWithReactions) GetPageInfo() *UserNotableIssuesUserIssuesIssueConnectionWithReactionsPageInfo {
+	return v.PageInfo
+}
+
+// GetNodes returns UserNotableIssuesUserIssuesIssueConnectionWithReactions.Nodes, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesUserIssuesIssueConnectionWithReactions) GetNodes() []*UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactions {
+	return v.Nodes
+}
+
+// UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactions includes the requested fields of the GraphQL type IssueWithReactions.
+type UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactions struct {
+	Repository *UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactionsRepository `json:"repository"`
+}
+
+// GetRepository returns UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactions.Repository, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactions) GetRepository() *UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactionsRepository {
+	return v.Repository
+}
+
+// UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactionsRepository includes the requested fields of the GraphQL type Repository.
+type UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactionsRepository struct {
+	NameWithOwner string `json:"nameWithOwner"`
+}
+
+// GetNameWithOwner returns UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactionsRepository.NameWithOwner, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesUserIssuesIssueConnectionWithReactionsNodesIssueWithReactionsRepository) GetNameWithOwner() string {
+	return v.NameWithOwner
+}
+
+// UserNotableIssuesUserIssuesIssueConnectionWithReactionsPageInfo includes the requested fields of the GraphQL type PageInfo.
+type UserNotableIssuesUserIssuesIssueConnectionWithReactionsPageInfo struct {
+	HasNextPage bool    `json:"hasNextPage"`
+	EndCursor   *string `json:"endCursor"`
+}
+
+// GetHasNextPage returns UserNotableIssuesUserIssuesIssueConnectionWithReactionsPageInfo.HasNextPage, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesUserIssuesIssueConnectionWithReactionsPageInfo) GetHasNextPage() bool {
+	return v.HasNextPage
+}
+
+// GetEndCursor returns UserNotableIssuesUserIssuesIssueConnectionWithReactionsPageInfo.EndCursor, and is useful for accessing the field via an interface.
+func (v *UserNotableIssuesUserIssuesIssueConnectionWithReactionsPageInfo) GetEndCursor() *string {
+	return v.EndCursor
+}
+
+// UserNotablePullRequestsResponse is returned by UserNotablePullRequests on success.
+type UserNotablePullRequestsResponse struct {
+	User *UserNotablePullRequestsUser `json:"user"`
+}
+
+// GetUser returns UserNotablePullRequestsResponse.User, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsResponse) GetUser() *UserNotablePullRequestsUser { return v.User }
+
+// UserNotablePullRequestsUser includes the requested fields of the GraphQL type User.
+type UserNotablePullRequestsUser struct {
+	PullRequests *UserNotablePullRequestsUserPullRequestsUserPullRequestConnection `json:"pullRequests"`
+}
+
+// GetPullRequests returns UserNotablePullRequestsUser.PullRequests, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsUser) GetPullRequests() *UserNotablePullRequestsUserPullRequestsUserPullRequestConnection {
+	return v.PullRequests
+}
+
+// UserNotablePullRequestsUserPullRequestsUserPullRequestConnection includes the requested fields of the GraphQL type UserPullRequestConnection.
+type UserNotablePullRequestsUserPullRequestsUserPullRequestConnection struct {
+	TotalCount int                                                                                     `json:"totalCount"`
+	PageInfo   *UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionPageInfo               `json:"pageInfo"`
+	Nodes      []*UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequest `json:"nodes"`
+}
+
+// GetTotalCount returns UserNotablePullRequestsUserPullRequestsUserPullRequestConnection.TotalCount, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsUserPullRequestsUserPullRequestConnection) GetTotalCount() int {
+	return v.TotalCount
+}
+
+// GetPageInfo returns UserNotablePullRequestsUserPullRequestsUserPullRequestConnection.PageInfo, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsUserPullRequestsUserPullRequestConnection) GetPageInfo() *UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionPageInfo {
+	return v.PageInfo
+}
+
+// GetNodes returns UserNotablePullRequestsUserPullRequestsUserPullRequestConnection.Nodes, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsUserPullRequestsUserPullRequestConnection) GetNodes() []*UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequest {
+	return v.Nodes
+}
+
+// UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequest includes the requested fields of the GraphQL type UserPullRequest.
+type UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequest struct {
+	Repository *UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequestRepository `json:"repository"`
+}
+
+// GetRepository returns UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequest.Repository, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequest) GetRepository() *UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequestRepository {
+	return v.Repository
+}
+
+// UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequestRepository includes the requested fields of the GraphQL type Repository.
+type UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequestRepository struct {
+	NameWithOwner string `json:"nameWithOwner"`
+}
+
+// GetNameWithOwner returns UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequestRepository.NameWithOwner, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionNodesUserPullRequestRepository) GetNameWithOwner() string {
+	return v.NameWithOwner
+}
+
+// UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionPageInfo includes the requested fields of the GraphQL type PageInfo.
+type UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionPageInfo struct {
+	HasNextPage bool    `json:"hasNextPage"`
+	EndCursor   *string `json:"endCursor"`
+}
+
+// GetHasNextPage returns UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionPageInfo.HasNextPage, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionPageInfo) GetHasNextPage() bool {
+	return v.HasNextPage
+}
+
+// GetEndCursor returns UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionPageInfo.EndCursor, and is useful for accessing the field via an interface.
+func (v *UserNotablePullRequestsUserPullRequestsUserPullRequestConnectionPageInfo) GetEndCursor() *string {
+	return v.EndCursor
+}
+
 // UserNotableResponse is returned by UserNotable on success.
 type UserNotableResponse struct {
 	User *UserNotableUser `json:"user"`
@@ -4570,6 +4722,38 @@ func (v *__UserNotableInput) GetTypes() []RepositoryContributionType { return v.
 // GetSelf returns __UserNotableInput.Self, and is useful for accessing the field via an interface.
 func (v *__UserNotableInput) GetSelf() *bool { return v.Self }
 
+// __UserNotableIssuesInput is used internally by genqlient
+type __UserNotableIssuesInput struct {
+	Login string  `json:"login"`
+	First int     `json:"first"`
+	After *string `json:"after"`
+}
+
+// GetLogin returns __UserNotableIssuesInput.Login, and is useful for accessing the field via an interface.
+func (v *__UserNotableIssuesInput) GetLogin() string { return v.Login }
+
+// GetFirst returns __UserNotableIssuesInput.First, and is useful for accessing the field via an interface.
+func (v *__UserNotableIssuesInput) GetFirst() int { return v.First }
+
+// GetAfter returns __UserNotableIssuesInput.After, and is useful for accessing the field via an interface.
+func (v *__UserNotableIssuesInput) GetAfter() *string { return v.After }
+
+// __UserNotablePullRequestsInput is used internally by genqlient
+type __UserNotablePullRequestsInput struct {
+	Login string  `json:"login"`
+	First int     `json:"first"`
+	After *string `json:"after"`
+}
+
+// GetLogin returns __UserNotablePullRequestsInput.Login, and is useful for accessing the field via an interface.
+func (v *__UserNotablePullRequestsInput) GetLogin() string { return v.Login }
+
+// GetFirst returns __UserNotablePullRequestsInput.First, and is useful for accessing the field via an interface.
+func (v *__UserNotablePullRequestsInput) GetFirst() int { return v.First }
+
+// GetAfter returns __UserNotablePullRequestsInput.After, and is useful for accessing the field via an interface.
+func (v *__UserNotablePullRequestsInput) GetAfter() *string { return v.After }
+
 // __UserReactionsInput is used internally by genqlient
 type __UserReactionsInput struct {
 	Login         string `json:"login"`
@@ -5507,6 +5691,111 @@ func UserNotable(
 	}
 
 	data_ = &UserNotableResponse{}
+	resp_ := &graphql.Response{Data: data_}
+
+	err_ = client_.MakeRequest(
+		ctx_,
+		req_,
+		resp_,
+	)
+
+	return data_, err_
+}
+
+// The query executed by UserNotableIssues.
+const UserNotableIssues_Operation = `
+query UserNotableIssues ($login: String!, $first: Int!, $after: String) {
+	user(login: $login) {
+		issues(first: $first, after: $after) {
+			totalCount
+			pageInfo {
+				hasNextPage
+				endCursor
+			}
+			nodes {
+				repository {
+					nameWithOwner
+				}
+			}
+		}
+	}
+}
+`
+
+// UserNotableIssues pages through the issues the user opened so the
+// notable plugin can count them per repository, mirroring upstream
+// source/plugins/notable/queries/issues.graphql ($type: issues).
+func UserNotableIssues(
+	ctx_ context.Context,
+	client_ graphql.Client,
+	login string,
+	first int,
+	after *string,
+) (data_ *UserNotableIssuesResponse, err_ error) {
+	req_ := &graphql.Request{
+		OpName: "UserNotableIssues",
+		Query:  UserNotableIssues_Operation,
+		Variables: &__UserNotableIssuesInput{
+			Login: login,
+			First: first,
+			After: after,
+		},
+	}
+
+	data_ = &UserNotableIssuesResponse{}
+	resp_ := &graphql.Response{Data: data_}
+
+	err_ = client_.MakeRequest(
+		ctx_,
+		req_,
+		resp_,
+	)
+
+	return data_, err_
+}
+
+// The query executed by UserNotablePullRequests.
+const UserNotablePullRequests_Operation = `
+query UserNotablePullRequests ($login: String!, $first: Int!, $after: String) {
+	user(login: $login) {
+		pullRequests(first: $first, after: $after) {
+			totalCount
+			pageInfo {
+				hasNextPage
+				endCursor
+			}
+			nodes {
+				repository {
+					nameWithOwner
+				}
+			}
+		}
+	}
+}
+`
+
+// UserNotablePullRequests pages through the pull requests the user
+// opened so the notable plugin can count them per repository, mirroring
+// upstream source/plugins/notable/queries/issues.graphql
+// ($type: pullRequests).
+func UserNotablePullRequests(
+	ctx_ context.Context,
+	client_ graphql.Client,
+	login string,
+	first int,
+	after *string,
+) (data_ *UserNotablePullRequestsResponse, err_ error) {
+	req_ := &graphql.Request{
+		OpName: "UserNotablePullRequests",
+		Query:  UserNotablePullRequests_Operation,
+		Variables: &__UserNotablePullRequestsInput{
+			Login: login,
+			First: first,
+			After: after,
+		},
+	}
+
+	data_ = &UserNotablePullRequestsResponse{}
 	resp_ := &graphql.Response{Data: data_}
 
 	err_ = client_.MakeRequest(

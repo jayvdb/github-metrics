@@ -12,6 +12,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	xerrors "github.com/mjun0812/github-metrics/internal/errors"
 	"github.com/mjun0812/github-metrics/internal/githubapi"
@@ -89,12 +90,17 @@ type NotableContrib struct {
 	// `user` fields. History is the repositories' default-branch commit
 	// total; Commits / Percentage / Maintainer / Stars are the page
 	// user's own share (REST contributor stats and collaborator
-	// permission). Issues / Pulls are repository totals from GraphQL.
+	// permission). Issues / Pulls are repository totals from GraphQL;
+	// UserIssues / UserPulls count the issues / pull requests the user
+	// opened there, collected when plugin_notable_types includes issue /
+	// pull_request.
 	History    int     `json:"history,omitempty"`
 	Commits    int     `json:"commits,omitempty"`
 	Stars      int     `json:"stars,omitempty"`
 	Issues     int     `json:"issues,omitempty"`
 	Pulls      int     `json:"pulls,omitempty"`
+	UserIssues int     `json:"userIssues,omitempty"`
+	UserPulls  int     `json:"userPulls,omitempty"`
 	Maintainer bool    `json:"maintainer,omitempty"`
 	Percentage float64 `json:"percentage,omitempty"`
 }
@@ -161,6 +167,7 @@ func (p *notablePlugin) Run(ctx context.Context, pc *plugins.PluginContext) (any
 			handles = append(handles, n.NameWithOwner)
 		}
 		stats = fetchUserStats(ctx, pc.REST, login, handles)
+		addUserCounts(ctx, pc, login, types, stats)
 	}
 	base.List = collectNotable(kept, indepth, useHandle, limit, filter, stats)
 	return base, nil
@@ -273,6 +280,8 @@ func collectNotable(
 				existing.Maintainer = existing.Maintainer || user.Maintainer
 				existing.Issues += issueCount(n)
 				existing.Pulls += pullCount(n)
+				existing.UserIssues += user.Issues
+				existing.UserPulls += user.Pulls
 				known[key] = known[key] || user.ok
 			}
 			continue
@@ -304,6 +313,8 @@ func collectNotable(
 			contrib.Maintainer = user.Maintainer
 			contrib.Issues = issueCount(n)
 			contrib.Pulls = pullCount(n)
+			contrib.UserIssues = user.Issues
+			contrib.UserPulls = user.Pulls
 			known[key] = user.ok
 		}
 		byKey[key] = &contrib
@@ -342,6 +353,70 @@ func collectNotable(
 		out = out[:limit]
 	}
 	return out
+}
+
+// addUserCounts fills the per-repository counts of the user's own
+// issues / pull requests into stats, for the contribution types the
+// plugin was asked to consider (upstream only collects them then). The
+// two pagings are independent and run concurrently.
+func addUserCounts(ctx context.Context, pc *plugins.PluginContext, login string, types []githubapi.RepositoryContributionType, stats map[string]userRepoStats) {
+	if len(stats) == 0 {
+		return
+	}
+	kinds := []struct {
+		t     githubapi.RepositoryContributionType
+		fetch func(context.Context, *githubapi.GraphQL, string) (map[string]int, bool, error)
+		set   func(*userRepoStats, int)
+		label string
+	}{
+		{githubapi.RepositoryContributionTypeIssue, userIssueCounts, func(s *userRepoStats, n int) { s.Issues = n }, "issues"},
+		{githubapi.RepositoryContributionTypePullRequest, userPullRequestCounts, func(s *userRepoStats, n int) { s.Pulls = n }, "pull requests"},
+	}
+	type result struct {
+		counts    map[string]int
+		truncated bool
+		err       error
+		ran       bool
+	}
+	results := make([]result, len(kinds))
+	var wg sync.WaitGroup
+	for i, kind := range kinds {
+		if !hasType(types, kind.t) {
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			counts, truncated, err := kinds[i].fetch(ctx, pc.GraphQL, login)
+			results[i] = result{counts, truncated, err, true}
+		}(i)
+	}
+	wg.Wait()
+	for i, r := range results {
+		if !r.ran {
+			continue
+		}
+		if r.err != nil {
+			pc.Data.AppendError(xerrors.NewRetryableError(r.err))
+			continue
+		}
+		if r.truncated {
+			pc.Data.AppendError(fmt.Errorf("notable: user %s beyond %d unavailable (page cap reached)", kinds[i].label, userCountsMaxPages*userCountsPageSize))
+		}
+		for handle, s := range stats {
+			kinds[i].set(&s, r.counts[handle])
+			stats[handle] = s
+		}
+	}
+}
+
+func hasType(types []githubapi.RepositoryContributionType, t githubapi.RepositoryContributionType) bool {
+	for _, x := range types {
+		if x == t {
+			return true
+		}
+	}
+	return false
 }
 
 // sortIndepth mirrors upstream's indepth ordering: maintainers first,

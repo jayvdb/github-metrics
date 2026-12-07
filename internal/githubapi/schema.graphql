@@ -49,7 +49,10 @@ type User implements RepositoryOwner {
   # 429 Phase 1: watching connection. Only `totalCount` is read by the
   # base partial; the full node list is left unfetched.
   watching(first: Int): RepositoryConnection
-  issues(first: Int): IssueConnectionWithReactions
+  # notable indepth: the user's own issues / pull requests are paged to
+  # count them per repository (upstream notable/queries/issues.graphql).
+  issues(first: Int, after: String): IssueConnectionWithReactions
+  pullRequests(first: Int, after: String): UserPullRequestConnection
   issueComments(first: Int): IssueCommentConnection
   # 442: "Member of N organizations" community-stats counter rendered by
   # upstream base.activity+community.ejs. Only totalCount is read.
@@ -162,11 +165,23 @@ type StarredRepositoryEdge {
 
 type IssueConnectionWithReactions {
   totalCount: Int!
+  pageInfo: PageInfo!
   nodes: [IssueWithReactions!]
+}
+
+type UserPullRequestConnection {
+  totalCount: Int!
+  pageInfo: PageInfo!
+  nodes: [UserPullRequest!]
+}
+
+type UserPullRequest {
+  repository: Repository!
 }
 
 type IssueWithReactions {
   reactions(first: Int, last: Int): ReactionConnection
+  repository: Repository!
 }
 
 type IssueCommentConnection {

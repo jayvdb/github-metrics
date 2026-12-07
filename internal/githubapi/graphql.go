@@ -228,6 +228,17 @@ func (g *GraphQL) UserNotable(ctx context.Context, login string, first int, afte
 	return UserNotable(ctx, g.client, login, first, after, types, self)
 }
 
+// UserNotableIssues pages the user's own issues (notable indepth).
+func (g *GraphQL) UserNotableIssues(ctx context.Context, login string, first int, after *string) (*UserNotableIssuesResponse, error) {
+	return UserNotableIssues(ctx, g.client, login, first, after)
+}
+
+// UserNotablePullRequests pages the user's own pull requests (notable
+// indepth).
+func (g *GraphQL) UserNotablePullRequests(ctx context.Context, login string, first int, after *string) (*UserNotablePullRequestsResponse, error) {
+	return UserNotablePullRequests(ctx, g.client, login, first, after)
+}
+
 // ViewerStargazersRepos fetches the viewer's top repos and their
 // stargazers (latest N) for the "stargazers" plugin (spec 013).
 func (g *GraphQL) ViewerStargazersRepos(ctx context.Context, repoFirst, starFirst int) (*ViewerStargazersReposResponse, error) {

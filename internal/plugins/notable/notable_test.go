@@ -868,3 +868,79 @@ const notableGraphQLIndepthBody = `{
     }
   }
 }`
+
+// TestRun_IndepthUserIssuesAndPulls mirrors upstream's indepth issue /
+// pull request maps: when plugin_notable_types includes them, the user's
+// own issues and pull requests are paged and counted per repository.
+func TestRun_IndepthUserIssuesAndPulls(t *testing.T) {
+	t.Parallel()
+	gql := mocks.NewGraphQLMux(t)
+	gql.OnBody("UserNotable", 200, notableGraphQLIndepthBody)
+	gql.OnFunc("UserNotableIssues", func(vars map[string]any) (int, string) {
+		if vars["after"] == nil {
+			return 200, `{"data":{"user":{"issues":{"totalCount":3,"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"repository":{"nameWithOwner":"huggingface/accelerate"}},{"repository":{"nameWithOwner":"other/repo"}}]}}}}`
+		}
+		return 200, `{"data":{"user":{"issues":{"totalCount":3,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"repository":{"nameWithOwner":"huggingface/accelerate"}}]}}}}`
+	})
+	gql.OnBody("UserNotablePullRequests", 200, `{"data":{"user":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"repository":{"nameWithOwner":"huggingface/accelerate"}}]}}}}`)
+	pc := mocks.NewPluginContext(t, mocks.WithGraphQL(gql), mocks.WithInputs(map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_indepth":      true,
+		"plugin_notable_repositories": true,
+		"plugin_notable_from":         "all",
+		"plugin_notable_types":        "commit, issue, pull_request",
+	}))
+	out, err := notable.Plugin.Run(context.Background(), pc)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	r := out.(*notable.Result)
+	if len(r.List) != 1 {
+		t.Fatalf("List len = %d, want 1", len(r.List))
+	}
+	e := r.List[0]
+	if e.UserIssues != 2 || e.UserPulls != 1 {
+		t.Errorf("user issues:%d pulls:%d, want 2 and 1", e.UserIssues, e.UserPulls)
+	}
+	if got := gql.Calls("UserNotableIssues"); got != 2 {
+		t.Errorf("UserNotableIssues calls = %d, want 2 (paged)", got)
+	}
+}
+
+// TestRun_IndepthSkipsUserCountsForCommitType checks the default
+// types (commit only) do not page the user's issues / pull requests.
+func TestRun_IndepthSkipsUserCountsForCommitType(t *testing.T) {
+	t.Parallel()
+	r, gql := runWithGraphQL(t, map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_indepth":      true,
+		"plugin_notable_repositories": true,
+		"plugin_notable_from":         "all",
+	}, notableGraphQLIndepthBody)
+	if gql.Calls("UserNotableIssues") != 0 || gql.Calls("UserNotablePullRequests") != 0 {
+		t.Errorf("user issues / pull requests paged for commit-only types")
+	}
+	if r.List[0].UserIssues != 0 || r.List[0].UserPulls != 0 {
+		t.Errorf("unexpected user counts: %+v", r.List[0])
+	}
+}
+
+func TestPartial_IndepthUserIssueAndPullGauges(t *testing.T) {
+	t.Parallel()
+	data := plugins.NewData()
+	data.SetPlugin(notable.Name, &notable.Result{List: []notable.NotableContrib{{
+		Name: "o/r", Login: "o", Repo: "o/r", Type: "owner", Indepth: true,
+		StargazerCount: 10, Issues: 40, Pulls: 20, UserIssues: 7, UserPulls: 3,
+	}}})
+	got, _, err := notable.Partial(context.Background(), &templates.PartialContext{Data: data})
+	if err != nil {
+		t.Fatalf("Partial: %v", err)
+	}
+	for _, want := range []string{">7</text>", ">3</text>", `stroke-dasharray="57.57`, `stroke-dasharray="49.3`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("partial missing %q", want)
+		}
+	}
+}

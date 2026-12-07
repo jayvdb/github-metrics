@@ -26,6 +26,11 @@ type userRepoStats struct {
 	ok         bool
 	pending    bool
 	Maintainer bool
+	// Issues / Pulls count the issues / pull requests the user opened on
+	// the repository (only collected for the matching
+	// plugin_notable_types).
+	Issues int
+	Pulls  int
 }
 
 // fetchUserStats collects per-repository user statistics for every
@@ -34,6 +39,9 @@ type userRepoStats struct {
 // time the statistics are usually ready.
 func fetchUserStats(ctx context.Context, rest *githubapi.REST, login string, handles []string) map[string]userRepoStats {
 	out := make(map[string]userRepoStats, len(handles))
+	for _, h := range handles {
+		out[h] = userRepoStats{}
+	}
 	if rest == nil || len(handles) == 0 {
 		return out
 	}
