@@ -522,6 +522,26 @@ inputs:
     type: boolean
     default: yes
 
+  base:
+    description: |
+      Legacy base sections (deprecated)
+
+      Comma-separated upstream `base` sections (header, activity,
+      community, repositories, metadata). Mapped to the matching
+      `chrome_*` toggles when no `chrome_*` input is set.
+    type: string
+    default: ""
+
+  base_indepth:
+    description: |
+      Indepth mode
+
+      Sums commits, pull requests, reviews and issues over the account
+      lifetime instead of the trailing year. Costs ~5 extra queries per
+      year of account age.
+    type: boolean
+    default: no
+
   repositories_batch:
     description: |
       Page size for the account-wide repository fetch
@@ -542,6 +562,16 @@ inputs:
       during the user / organization repository paging fetch.
     type: boolean
     default: no
+
+  repositories_skipped:
+    description: |
+      Skipped repositories
+
+      Comma-separated `owner/repo` handles or bare repository names
+      excluded by plugins that honour per-plugin skip lists
+      (languages, notable), merged with their own `plugin_*_skipped`.
+    type: string
+    default: ""
 
   repositories_skip_private:
     description: |

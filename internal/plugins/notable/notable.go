@@ -357,21 +357,25 @@ func skippedSet(in map[string]any) map[string]struct{} {
 			set[strings.ToLower(s)] = struct{}{}
 		}
 	}
-	switch v := in["plugin_notable_skipped"].(type) {
-	case string:
-		for _, line := range strings.FieldsFunc(v, func(r rune) bool {
-			return r == ',' || r == '\n' || r == '\r'
-		}) {
-			add(line)
-		}
-	case []string:
-		for _, s := range v {
-			add(s)
-		}
-	case []any:
-		// INPUTS-JSON arrays decode to []any (#664).
-		for _, s := range pluginutil.ReadCSVValue(v) {
-			add(s)
+	// Upstream merges the core repositories_skipped list into every
+	// plugin's own skip list (data.shared["repositories.skipped"]).
+	for _, key := range []string{"plugin_notable_skipped", "repositories_skipped"} {
+		switch v := in[key].(type) {
+		case string:
+			for _, line := range strings.FieldsFunc(v, func(r rune) bool {
+				return r == ',' || r == '\n' || r == '\r'
+			}) {
+				add(line)
+			}
+		case []string:
+			for _, s := range v {
+				add(s)
+			}
+		case []any:
+			// INPUTS-JSON arrays decode to []any (#664).
+			for _, s := range pluginutil.ReadCSVValue(v) {
+				add(s)
+			}
 		}
 	}
 	return set

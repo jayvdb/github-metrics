@@ -323,8 +323,12 @@ func parseInputs(in map[string]any) inputs {
 	for _, s := range pluginutil.ReadCSV(in, "plugin_languages_ignored") {
 		out.ignored[s] = struct{}{}
 	}
-	for _, s := range pluginutil.ReadCSV(in, "plugin_languages_skipped") {
-		out.skipped[s] = struct{}{}
+	// Upstream merges the core repositories_skipped list into every
+	// plugin's own skip list (data.shared["repositories.skipped"]).
+	for _, key := range []string{"plugin_languages_skipped", "repositories_skipped"} {
+		for _, s := range pluginutil.ReadCSV(in, key) {
+			out.skipped[s] = struct{}{}
+		}
 	}
 	for _, s := range pluginutil.ReadCSV(in, "plugin_languages_aliases") {
 		from, to, ok := splitPair(s, ":")
