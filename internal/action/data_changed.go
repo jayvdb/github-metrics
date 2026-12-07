@@ -83,11 +83,19 @@ func (c *HashComparator) Equal(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("data-changed: base64 decode: %w", err)
 	}
 
-	existingHash, err := render.Hash(string(decoded))
+	hash := render.Hash
+	if json.Valid(c.NewBody) {
+		hash = render.HashJSON
+		if !json.Valid(decoded) {
+			return false, nil
+		}
+	}
+
+	existingHash, err := hash(string(decoded))
 	if err != nil {
 		return false, fmt.Errorf("data-changed: hash existing: %w", err)
 	}
-	newHash, err := render.Hash(string(c.NewBody))
+	newHash, err := hash(string(c.NewBody))
 	if err != nil {
 		return false, fmt.Errorf("data-changed: hash new: %w", err)
 	}

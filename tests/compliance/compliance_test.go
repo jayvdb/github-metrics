@@ -67,6 +67,7 @@ var scanRoots = []string{
 var allowedFiles = map[string]struct{}{
 	"tests/compliance/compliance_test.go": {},
 	"internal/render/svg_hash.go":         {},
+	"internal/render/json_hash.go":        {},
 	"internal/render/svg_resize.go":       {},
 	// reactions plugin exposes `Discussions int json:"discussions"` as
 	// part of the upstream data.plugins.reactions JSON shape
