@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mjun0812/github-metrics/internal/githubapi"
+	"github.com/mjun0812/github-metrics/internal/httpx"
 	"github.com/mjun0812/github-metrics/internal/plugins"
 )
 
@@ -146,33 +147,8 @@ func (p *Provider) hydrateContributions(ctx context.Context, user *plugins.User)
 	if user == nil {
 		return nil
 	}
-	commits, err := p.gql.UserContributionCommits(ctx, p.login)
-	if err != nil {
+	if err := p.hydrateActivityTotals(ctx, user); err != nil {
 		return err
-	}
-	if commits != nil && commits.User != nil && commits.User.ContributionsCollection != nil {
-		user.Commits = commits.User.ContributionsCollection.TotalCommitContributions
-	}
-	reviews, err := p.gql.UserContributionPullRequestReviews(ctx, p.login)
-	if err != nil {
-		return err
-	}
-	if reviews != nil && reviews.User != nil && reviews.User.ContributionsCollection != nil {
-		user.PullRequestsReviewed = reviews.User.ContributionsCollection.TotalPullRequestReviewContributions
-	}
-	prs, err := p.gql.UserContributionPullRequests(ctx, p.login)
-	if err != nil {
-		return err
-	}
-	if prs != nil && prs.User != nil && prs.User.ContributionsCollection != nil {
-		user.PullRequestsOpened = prs.User.ContributionsCollection.TotalPullRequestContributions
-	}
-	issues, err := p.gql.UserContributionIssues(ctx, p.login)
-	if err != nil {
-		return err
-	}
-	if issues != nil && issues.User != nil && issues.User.ContributionsCollection != nil {
-		user.IssuesOpened = issues.User.ContributionsCollection.TotalIssueContributions
 	}
 	cal, err := p.CommitCalendar(ctx)
 	if err != nil {
@@ -191,6 +167,132 @@ func (p *Provider) hydrateContributions(ctx context.Context, user *plugins.User)
 		user.ContributedTo = contributedTo.User.RepositoriesContributedTo.TotalCount
 	}
 	return nil
+}
+
+// contributionTotal is one contributionsCollection aggregate: fetch
+// reads it for an optional [from, to] window (nil = trailing year) and
+// dst receives the result.
+type contributionTotal struct {
+	name  string
+	fetch func(ctx context.Context, from, to *time.Time) (int, error)
+	dst   *int
+	// optional totals degrade to zero with a warning instead of
+	// aborting the profile (upstream records NaN and carries on).
+	optional bool
+}
+
+func (p *Provider) contributionTotals(user *plugins.User, restricted *int) []contributionTotal {
+	return []contributionTotal{
+		{"restrictedContributionsCount", func(ctx context.Context, from, to *time.Time) (int, error) {
+			r, err := p.gql.UserContributionRestricted(ctx, p.login, from, to)
+			if err != nil || r == nil || r.User == nil || r.User.ContributionsCollection == nil {
+				return 0, err
+			}
+			return r.User.ContributionsCollection.RestrictedContributionsCount, nil
+		}, restricted, true},
+		{"totalCommitContributions", func(ctx context.Context, from, to *time.Time) (int, error) {
+			r, err := p.gql.UserContributionCommits(ctx, p.login, from, to)
+			if err != nil || r == nil || r.User == nil || r.User.ContributionsCollection == nil {
+				return 0, err
+			}
+			return r.User.ContributionsCollection.TotalCommitContributions, nil
+		}, &user.Commits, false},
+		{"totalPullRequestReviewContributions", func(ctx context.Context, from, to *time.Time) (int, error) {
+			r, err := p.gql.UserContributionPullRequestReviews(ctx, p.login, from, to)
+			if err != nil || r == nil || r.User == nil || r.User.ContributionsCollection == nil {
+				return 0, err
+			}
+			return r.User.ContributionsCollection.TotalPullRequestReviewContributions, nil
+		}, &user.PullRequestsReviewed, false},
+		{"totalPullRequestContributions", func(ctx context.Context, from, to *time.Time) (int, error) {
+			r, err := p.gql.UserContributionPullRequests(ctx, p.login, from, to)
+			if err != nil || r == nil || r.User == nil || r.User.ContributionsCollection == nil {
+				return 0, err
+			}
+			return r.User.ContributionsCollection.TotalPullRequestContributions, nil
+		}, &user.PullRequestsOpened, false},
+		{"totalIssueContributions", func(ctx context.Context, from, to *time.Time) (int, error) {
+			r, err := p.gql.UserContributionIssues(ctx, p.login, from, to)
+			if err != nil || r == nil || r.User == nil || r.User.ContributionsCollection == nil {
+				return 0, err
+			}
+			return r.User.ContributionsCollection.TotalIssueContributions, nil
+		}, &user.IssuesOpened, false},
+	}
+}
+
+// hydrateActivityTotals fills commits / reviews / PRs / issues with the
+// trailing-year figures (load-bearing: errors abort the profile). With
+// base_indepth it then replaces each with the sum over the account
+// lifetime, mirroring upstream base/index.mjs. GitHub caps a
+// contributionsCollection window at one year, so the lifetime is walked
+// in one-year windows, serially (see hydrateContributions). A failed
+// window keeps that total at its trailing-year value rather than
+// publishing a partial sum.
+func (p *Provider) hydrateActivityTotals(ctx context.Context, user *plugins.User) error {
+	// Upstream core/index.mjs: commits = totalCommitContributions +
+	// restrictedContributionsCount (private contributions).
+	restricted := 0
+	defer func() { user.Commits += restricted }()
+	totals := p.contributionTotals(user, &restricted)
+	for _, t := range totals {
+		n, err := t.fetch(ctx, nil, nil)
+		if err != nil {
+			if !t.optional {
+				return err
+			}
+			p.logger.Warn("dataprovider: optional contribution total unavailable",
+				"login", p.login, "field", t.name, "err", err)
+			n = 0
+		}
+		*t.dst = n
+	}
+	if !p.indepth || user.CreatedAt.IsZero() {
+		return nil
+	}
+	now := time.Now
+	if p.now != nil {
+		now = p.now
+	}
+	windows := lifetimeWindows(user.CreatedAt, now())
+	for _, t := range totals {
+		sum := 0
+		var werr error
+		for _, w := range windows {
+			from, to := w[0], w[1]
+			n, err := t.fetch(ctx, &from, &to)
+			if err != nil {
+				werr = err
+				break
+			}
+			sum += n
+		}
+		if werr != nil {
+			p.logger.Warn("dataprovider: base_indepth lifetime total unavailable; keeping trailing-year value",
+				"login", p.login, "field", t.name, "err", werr)
+			continue
+		}
+		*t.dst = sum
+	}
+	return nil
+}
+
+// lifetimeWindows splits [start, end) into consecutive windows no
+// longer than one year (GitHub's contributionsCollection limit). Each
+// window's `to` is 1ms before the next window's `from` so contributions
+// on a boundary are not double counted.
+func lifetimeWindows(start, end time.Time) [][2]time.Time {
+	var out [][2]time.Time
+	for from := start.UTC(); from.Before(end); {
+		next := from.AddDate(1, 0, 0)
+		to := next.Add(-time.Millisecond)
+		if !next.Before(end) {
+			to = end
+		}
+		out = append(out, [2]time.Time{from, to})
+		from = next
+	}
+	return out
 }
 
 // organizationFromGraphQL converts the org payload into plugins.Organization.
@@ -229,12 +331,23 @@ func (p *Provider) fetchRepoResult(ctx context.Context) (*repoResult, error) {
 		return nil, err
 	}
 	isUser := prof.Kind == plugins.ProfileKindUser
-	state := &repoPagingState{batch: defaultRepoBatch}
+	batch := p.repoBatch
+	if batch <= 0 {
+		batch = defaultRepoBatch
+	}
+	state := &repoPagingState{batch: batch}
 
 	const maxConsecutiveAttempts = 6
 	batchOneAttempts := 0
 	for {
-		hasNext, endCursor, ferr := p.fetchOneRepoPage(ctx, isUser, state)
+		pageCtx := ctx
+		if state.batch > 1 {
+			// A 5xx here is almost always GitHub's ~10s gateway timeout
+			// on an over-heavy page; halving below is the recovery, so
+			// skip httpx's same-size retries (each ~10s + backoff).
+			pageCtx = httpx.WithoutServerErrorRetries(ctx)
+		}
+		hasNext, endCursor, ferr := p.fetchOneRepoPage(pageCtx, isUser, state)
 		if ferr == nil {
 			batchOneAttempts = 0
 			if !hasNext || endCursor == nil || *endCursor == "" {
@@ -362,9 +475,20 @@ func (s *repoPagingState) result() *repoResult {
 	}
 }
 
+// isForkFilter mirrors upstream base (source/plugins/base/index.mjs):
+// forks are excluded at query time (`isFork: false`) unless
+// `repositories_forks` is enabled, in which case no filter is sent.
+func (p *Provider) isForkFilter() *bool {
+	if p.includeForks {
+		return nil
+	}
+	f := false
+	return &f
+}
+
 func (p *Provider) fetchOneRepoPage(ctx context.Context, isUser bool, state *repoPagingState) (bool, *string, error) {
 	if isUser {
-		resp, err := p.gql.UserRepositories(ctx, p.login, state.batch, state.cursor)
+		resp, err := p.gql.UserRepositories(ctx, p.login, state.batch, state.cursor, p.isForkFilter())
 		if err != nil {
 			return false, nil, err
 		}
@@ -431,7 +555,7 @@ func (p *Provider) fetchOneRepoPage(ctx context.Context, isUser bool, state *rep
 		pi := conn.PageInfo
 		return pi.HasNextPage, pi.EndCursor, nil
 	}
-	resp, err := p.gql.OrganizationRepositories(ctx, p.login, state.batch, state.cursor)
+	resp, err := p.gql.OrganizationRepositories(ctx, p.login, state.batch, state.cursor, p.isForkFilter())
 	if err != nil {
 		return false, nil, err
 	}
@@ -589,6 +713,10 @@ func isTransient(err error) bool {
 	var nerr net.Error
 	if errors.As(err, &nerr) && nerr.Timeout() {
 		return true
+	}
+	var serr *httpx.StatusError
+	if errors.As(err, &serr) {
+		return serr.Transient()
 	}
 	msg := err.Error()
 	for _, marker := range []string{

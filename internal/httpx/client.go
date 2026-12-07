@@ -47,6 +47,25 @@ const (
 	RateLimitPrimary
 )
 
+// StatusError carries the HTTP status of the final response when the
+// retry budget is exhausted on a non-rate-limit failure (typically 5xx).
+type StatusError struct {
+	StatusCode int
+	Status     string
+}
+
+func (e *StatusError) Error() string {
+	if e.Status != "" {
+		return "status " + e.Status
+	}
+	return fmt.Sprintf("status %d", e.StatusCode)
+}
+
+// Transient reports whether the status is a server-side (5xx) failure.
+func (e *StatusError) Transient() bool {
+	return e.StatusCode >= 500 && e.StatusCode <= 599
+}
+
 // RateLimitedError is returned (or wrapped) when all retry attempts are
 // exhausted due to a GitHub rate-limit response, or when the requested
 // wait exceeds rateLimitBackoffCap.
@@ -246,6 +265,7 @@ func New(opts Options) *Client {
 	if opts.Transport != nil {
 		rc.HTTPClient.Transport = opts.Transport
 	}
+	rc.HTTPClient.Transport = &timingTransport{next: rc.HTTPClient.Transport, logger: opts.Logger}
 
 	return &Client{
 		inner:     rc,
@@ -288,8 +308,15 @@ func rateLimitErrorHandler(resp *http.Response, err error, numTries int) (*http.
 		return nil, fmt.Errorf("%sgiving up after %d attempt(s): %w", prefix, numTries, rle)
 	}
 
-	// Default behavior: mirror retryablehttp's own tail (client.go:836-842).
+	// Default behavior: mirror retryablehttp's own tail (client.go:836-842),
+	// but keep the final HTTP status as a typed error so callers can
+	// classify it (e.g. a 502 from an over-heavy GraphQL page is
+	// transient and should trigger batch halving, not a hard failure).
 	if err == nil {
+		if resp != nil {
+			return nil, fmt.Errorf("giving up after %d attempt(s): %w", numTries,
+				&StatusError{StatusCode: resp.StatusCode, Status: resp.Status})
+		}
 		return nil, fmt.Errorf("giving up after %d attempt(s)", numTries)
 	}
 	return nil, fmt.Errorf("giving up after %d attempt(s): %w", numTries, err)
@@ -458,9 +485,26 @@ func checkRetry(ctx context.Context, resp *http.Response, err error) (bool, erro
 		return true, nil
 	}
 	if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
-		return true, nil
+		return !skipServerErrorRetries(ctx), nil
 	}
 	return false, nil
+}
+
+type noServerErrorRetriesKey struct{}
+
+// WithoutServerErrorRetries returns a context under which 5xx responses
+// are not retried by the client: the final StatusError is returned
+// after the first attempt. Callers that have a cheaper recovery than
+// repeating the identical request (e.g. halving a GraphQL page that
+// timed out at the gateway) use it to fail fast. Rate-limit and
+// network-error retries are unaffected.
+func WithoutServerErrorRetries(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noServerErrorRetriesKey{}, true)
+}
+
+func skipServerErrorRetries(ctx context.Context) bool {
+	v, _ := ctx.Value(noServerErrorRetriesKey{}).(bool)
+	return v
 }
 
 // rateLimitAwareBackoff is the project's Backoff function. It extends
@@ -500,4 +544,53 @@ type slogAdapter struct {
 
 func (a *slogAdapter) Printf(format string, v ...any) {
 	a.logger.Debug(fmt.Sprintf(format, v...))
+}
+
+// timingTransport logs every HTTP attempt (including retries) at debug
+// level with its status and latency, plus the GraphQL operationName
+// when the body carries one, so slow or failing API calls are visible
+// under --debug.
+type timingTransport struct {
+	next   http.RoundTripper
+	logger *slog.Logger
+}
+
+func (t *timingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	next := t.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	if !t.logger.Enabled(req.Context(), slog.LevelDebug) {
+		return next.RoundTrip(req)
+	}
+	op := ""
+	if req.Method == http.MethodPost && req.GetBody != nil {
+		if rc, err := req.GetBody(); err == nil {
+			var doc struct {
+				OperationName string `json:"operationName"`
+			}
+			_ = json.NewDecoder(io.LimitReader(rc, 1<<16)).Decode(&doc)
+			_ = rc.Close()
+			op = doc.OperationName
+		}
+	}
+	start := time.Now()
+	resp, err := next.RoundTrip(req)
+	attrs := []any{"method", req.Method, "path", req.URL.Path, "op", op, "elapsed", time.Since(start).Round(time.Millisecond)}
+	if resp != nil {
+		attrs = append(attrs, "status", resp.StatusCode)
+	}
+	if err != nil {
+		attrs = append(attrs, "err", err)
+	}
+	t.logger.LogAttrs(req.Context(), slog.LevelDebug, "http", slogAttrs(attrs)...)
+	return resp, err
+}
+
+func slogAttrs(kv []any) []slog.Attr {
+	out := make([]slog.Attr, 0, len(kv)/2)
+	for i := 0; i+1 < len(kv); i += 2 {
+		out = append(out, slog.Any(kv[i].(string), kv[i+1]))
+	}
+	return out
 }

@@ -842,6 +842,16 @@ inputs:
     description: 'GitHub repository'
     required: false
 
+  repositories_batch:
+    description: 'Page size for the account-wide repository fetch'
+    default: '100'
+    required: false
+
+  repositories_forks:
+    description: 'Include forks in metrics'
+    default: 'no'
+    required: false
+
   repositories_skip_private:
     description: 'Exclude private repositories from every plugin''s view (cross-plugin filter).'
     default: 'no'

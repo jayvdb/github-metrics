@@ -1,8 +1,9 @@
-query UserRepositories($login: String!, $first: Int!, $after: String) {
+query UserRepositories($login: String!, $first: Int!, $after: String, $isFork: Boolean) {
   user(login: $login) {
     repositories(
       first: $first
       after: $after
+      isFork: $isFork
       ownerAffiliations: [OWNER]
       orderBy: { field: UPDATED_AT, direction: DESC }
     ) {

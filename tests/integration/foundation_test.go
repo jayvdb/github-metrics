@@ -67,6 +67,7 @@ func (g *graphQLFixture) onContributionDefaults() {
 		"UserContributionPullRequestReviews": userContributionPullRequestReviewsOcto,
 		"UserContributionPullRequests":       userContributionPullRequestsOctocat,
 		"UserContributionIssues":             userContributionIssuesOctocat,
+		"UserContributionRestricted":         userContributionRestrictedZero,
 		"UserIsocalendar":                    userIsocalendarEmpty,
 	} {
 		if _, ok := g.responses[op]; !ok {
@@ -181,6 +182,7 @@ const (
 	userContributionPullRequestReviewsOcto = `{"data":{"user":{"contributionsCollection":{"totalPullRequestReviewContributions":68}}}}`
 	userContributionPullRequestsOctocat    = `{"data":{"user":{"contributionsCollection":{"totalPullRequestContributions":290}}}}`
 	userContributionIssuesOctocat          = `{"data":{"user":{"contributionsCollection":{"totalIssueContributions":443}}}}`
+	userContributionRestrictedZero         = `{"data":{"user":{"contributionsCollection":{"restrictedContributionsCount":0}}}}`
 
 	// The trailing mini calendar is reconstructed from windowed
 	// contributionsCollection(from,to) queries. An empty week list keeps

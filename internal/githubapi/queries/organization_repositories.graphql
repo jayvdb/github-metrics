@@ -1,8 +1,9 @@
-query OrganizationRepositories($login: String!, $first: Int!, $after: String) {
+query OrganizationRepositories($login: String!, $first: Int!, $after: String, $isFork: Boolean) {
   organization(login: $login) {
     repositories(
       first: $first
       after: $after
+      isFork: $isFork
       orderBy: { field: UPDATED_AT, direction: DESC }
     ) {
       totalCount

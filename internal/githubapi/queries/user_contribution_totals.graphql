@@ -4,35 +4,37 @@
 # contributionsCollection (even via aliases) makes the whole `user` node
 # resolve to null. Firing one aggregate per request keeps each query
 # under the limit. All four omit from/to so they report the trailing
-# year, matching the profile figures GitHub shows.
+# year, matching the profile figures GitHub shows. Passing from/to
+# (span <= 1 year) selects a window; base_indepth sums windows over
+# the account lifetime.
 
-query UserContributionCommits($login: String!) {
+query UserContributionCommits($login: String!, $from: DateTime, $to: DateTime) {
   user(login: $login) {
-    contributionsCollection {
+    contributionsCollection(from: $from, to: $to) {
       totalCommitContributions
     }
   }
 }
 
-query UserContributionPullRequestReviews($login: String!) {
+query UserContributionPullRequestReviews($login: String!, $from: DateTime, $to: DateTime) {
   user(login: $login) {
-    contributionsCollection {
+    contributionsCollection(from: $from, to: $to) {
       totalPullRequestReviewContributions
     }
   }
 }
 
-query UserContributionPullRequests($login: String!) {
+query UserContributionPullRequests($login: String!, $from: DateTime, $to: DateTime) {
   user(login: $login) {
-    contributionsCollection {
+    contributionsCollection(from: $from, to: $to) {
       totalPullRequestContributions
     }
   }
 }
 
-query UserContributionIssues($login: String!) {
+query UserContributionIssues($login: String!, $from: DateTime, $to: DateTime) {
   user(login: $login) {
-    contributionsCollection {
+    contributionsCollection(from: $from, to: $to) {
       totalIssueContributions
     }
   }
@@ -49,6 +51,14 @@ query UserRepositoriesContributedTo($login: String!) {
       contributionTypes: [COMMIT, PULL_REQUEST, ISSUE, REPOSITORY]
     ) {
       totalCount
+    }
+  }
+}
+
+query UserContributionRestricted($login: String!, $from: DateTime, $to: DateTime) {
+  user(login: $login) {
+    contributionsCollection(from: $from, to: $to) {
+      restrictedContributionsCount
     }
   }
 }
