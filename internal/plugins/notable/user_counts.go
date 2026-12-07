@@ -2,7 +2,10 @@ package notable
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	"github.com/mjun0812/github-metrics/internal/githubapi"
 )
@@ -53,7 +56,7 @@ func countByRepository(ctx context.Context, fetch func(ctx context.Context, afte
 func userIssueCounts(ctx context.Context, gql *githubapi.GraphQL, login string) (map[string]int, bool, error) {
 	return countByRepository(ctx, func(ctx context.Context, after *string) (page, error) {
 		resp, err := gql.UserNotableIssues(ctx, login, userCountsPageSize, after)
-		if err != nil {
+		if err != nil && (!isPartial(err) || resp == nil || resp.User == nil || resp.User.Issues == nil) {
 			return page{}, fmt.Errorf("notable: user issues: %w", err)
 		}
 		if resp == nil || resp.User == nil || resp.User.Issues == nil {
@@ -78,7 +81,7 @@ func userIssueCounts(ctx context.Context, gql *githubapi.GraphQL, login string) 
 func userPullRequestCounts(ctx context.Context, gql *githubapi.GraphQL, login string) (map[string]int, bool, error) {
 	return countByRepository(ctx, func(ctx context.Context, after *string) (page, error) {
 		resp, err := gql.UserNotablePullRequests(ctx, login, userCountsPageSize, after)
-		if err != nil {
+		if err != nil && (!isPartial(err) || resp == nil || resp.User == nil || resp.User.PullRequests == nil) {
 			return page{}, fmt.Errorf("notable: user pull requests: %w", err)
 		}
 		if resp == nil || resp.User == nil || resp.User.PullRequests == nil {
@@ -96,4 +99,13 @@ func userPullRequestCounts(ctx context.Context, gql *githubapi.GraphQL, login st
 		}
 		return p, nil
 	})
+}
+
+// isPartial reports a GraphQL response that carried errors alongside
+// data, e.g. issues in an organization that blocks access until the
+// token owner enables a stricter 2FA method: those nodes come back null
+// and the rest of the page is still usable for counting.
+func isPartial(err error) bool {
+	var list gqlerror.List
+	return errors.As(err, &list)
 }

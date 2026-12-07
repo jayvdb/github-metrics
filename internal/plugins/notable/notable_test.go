@@ -944,3 +944,31 @@ func TestPartial_IndepthUserIssueAndPullGauges(t *testing.T) {
 		}
 	}
 }
+
+// TestRun_IndepthUserCountsToleratePartialErrors keeps counting when a
+// page carries GraphQL errors next to data (inaccessible nodes).
+func TestRun_IndepthUserCountsToleratePartialErrors(t *testing.T) {
+	t.Parallel()
+	gql := mocks.NewGraphQLMux(t)
+	gql.OnBody("UserNotable", 200, notableGraphQLIndepthBody)
+	gql.OnBody("UserNotableIssues", 200, `{"data":{"user":{"issues":{"totalCount":3,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"repository":{"nameWithOwner":"huggingface/accelerate"}},null,{"repository":{"nameWithOwner":"huggingface/accelerate"}}]}}},"errors":[{"message":"org requires 2FA","path":["user","issues","nodes",1,"repository"]}]}`)
+	pc := mocks.NewPluginContext(t, mocks.WithGraphQL(gql), mocks.WithInputs(map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_indepth":      true,
+		"plugin_notable_repositories": true,
+		"plugin_notable_from":         "all",
+		"plugin_notable_types":        "commit, issue",
+	}))
+	out, err := notable.Plugin.Run(context.Background(), pc)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	r := out.(*notable.Result)
+	if r.List[0].UserIssues != 2 {
+		t.Errorf("UserIssues = %d, want 2", r.List[0].UserIssues)
+	}
+	if errs := pc.Data.Errors; len(errs) != 0 {
+		t.Errorf("partial GraphQL errors should not surface as plugin errors: %v", errs)
+	}
+}
