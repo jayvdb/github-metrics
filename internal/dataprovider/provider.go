@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/singleflight"
 
@@ -53,6 +54,15 @@ type Provider struct {
 	// they reach the accumulator. Repo-mode (synthesizeRepoResult)
 	// bypasses the filter — the user explicitly named the repo.
 	skipPrivate bool
+	// includeForks / repoBatch mirror upstream `repositories_forks`
+	// and `repositories_batch`.
+	includeForks bool
+	repoBatch    int
+	// indepth mirrors upstream `base_indepth`: activity totals span
+	// the account lifetime instead of the trailing year.
+	indepth bool
+	// now is overridable in tests.
+	now func() time.Time
 
 	group singleflight.Group
 	cache sync.Map // string -> *result
@@ -65,6 +75,15 @@ type Options struct {
 	// account-wide paging fetch so every consumer plugin sees only the
 	// public subset. Has no effect in repository-template mode.
 	SkipPrivate bool
+	// IncludeForks, when false (upstream default), filters forks out
+	// server-side during the account-wide paging fetch.
+	IncludeForks bool
+	// RepoBatch is the initial page size for the paging fetch
+	// (upstream `repositories_batch`, default 100). <=0 uses the default.
+	RepoBatch int
+	// Indepth (upstream `base_indepth`) sums commits / reviews / PRs /
+	// issues over the account lifetime. Costs ~4 queries per year.
+	Indepth bool
 }
 
 // result is the cached value behind a cache key. Both Value and Err are
@@ -86,12 +105,16 @@ func New(login, repo string, gql *githubapi.GraphQL, rest *githubapi.REST, logge
 		logger = slog.Default()
 	}
 	return &Provider{
-		login:       login,
-		repo:        repo,
-		gql:         gql,
-		rest:        rest,
-		logger:      logger,
-		skipPrivate: opts.SkipPrivate,
+		login:        login,
+		repo:         repo,
+		gql:          gql,
+		rest:         rest,
+		logger:       logger,
+		skipPrivate:  opts.SkipPrivate,
+		includeForks: opts.IncludeForks,
+		repoBatch:    opts.RepoBatch,
+		indepth:      opts.Indepth,
+		now:          time.Now,
 	}
 }
 

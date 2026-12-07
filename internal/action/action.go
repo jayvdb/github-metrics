@@ -21,6 +21,7 @@ import (
 	"github.com/mjun0812/github-metrics/internal/httpx"
 	"github.com/mjun0812/github-metrics/internal/plugins"
 	"github.com/mjun0812/github-metrics/internal/render"
+	"github.com/mjun0812/github-metrics/internal/templates/chrome"
 )
 
 // Invocation is the resolved per-run state Run hands off to the engine
@@ -403,7 +404,39 @@ func assembleInputs(cf *CLIFlags, env map[string]string) (map[string]any, map[st
 		sources[k] = "flag"
 	}
 
+	applyLegacyBaseCSV(inputs, sources)
+
 	return inputs, sources, nil
+}
+
+// applyLegacyBaseCSV maps the upstream lowlighter/metrics `base` CSV
+// (e.g. `base: header, activity, community, repositories`) onto the
+// per-section `chrome_*` toggles, as promised by the chrome plugin
+// metadata and docs/migration-to-go.md ("only replace the uses: line").
+// It only applies when no `chrome_*` section is enabled, so the
+// canonical namespace wins when used. Presence alone is not enough:
+// the GitHub Actions runner passes every declared input, so each
+// `chrome_*` key arrives as its `no` default. An empty `base:` (common
+// upstream idiom to suppress all sections) maps to nothing.
+func applyLegacyBaseCSV(inputs map[string]any, sources map[string]string) {
+	raw, ok := inputs["base"].(string)
+	if !ok || len(chrome.ResolveBaseSections(inputs)) > 0 {
+		return
+	}
+	var mapped []string
+	for _, sec := range strings.Split(raw, ",") {
+		sec = strings.TrimSpace(sec)
+		if sec == "" {
+			continue
+		}
+		key := chrome.ChromeSectionInputKey(sec)
+		inputs[key] = "yes"
+		sources[key] = "base"
+		mapped = append(mapped, key)
+	}
+	if len(mapped) > 0 {
+		slog.Warn("input `base` is deprecated; mapped to chrome_* sections", "base", raw, "mapped", strings.Join(mapped, ","))
+	}
 }
 
 // logResolvedSources emits a single slog.Debug record whose attrs name
@@ -723,7 +756,7 @@ func defaultBuildDeps(_ context.Context, inv *Invocation) (engine.Deps, error) {
 	rest, err := githubapi.NewREST(
 		inv.Token,
 		inv.GitHubAPIRest,
-		httpx.Options{DisableRetries: true},
+		httpx.Options{DisableRetries: true, Logger: slog.Default()},
 	)
 	if err != nil {
 		return engine.Deps{}, fmt.Errorf("new REST: %w", err)
@@ -737,7 +770,7 @@ func defaultBuildDeps(_ context.Context, inv *Invocation) (engine.Deps, error) {
 	gql, err := githubapi.NewGraphQL(
 		inv.Token,
 		inv.GitHubAPIGraphQL,
-		httpx.Options{},
+		httpx.Options{Logger: slog.Default()},
 	)
 	if err != nil {
 		return engine.Deps{}, fmt.Errorf("new GraphQL: %w", err)

@@ -178,7 +178,10 @@ func Compute(ctx context.Context, req Request, deps Deps) (*Result, error) {
 			// repositories_skip_private (#656) is a cross-plugin filter
 			// honoured by the account-wide paging fetch in fetch.go.
 			// Repo-mode (synthesizeRepoResult) bypasses it.
-			SkipPrivate: pluginutil.TruthyInput(inputs, "repositories_skip_private"),
+			SkipPrivate:  pluginutil.TruthyInput(inputs, "repositories_skip_private"),
+			IncludeForks: pluginutil.TruthyInput(inputs, "repositories_forks"),
+			RepoBatch:    repoBatchFromInputs(inputs),
+			Indepth:      pluginutil.TruthyInput(inputs, "base_indepth"),
 		},
 	)
 
@@ -309,4 +312,16 @@ func collectPluginErrors(d *plugins.Data) []error {
 	}
 	out = append(out, d.SnapshotErrors()...)
 	return out
+}
+
+// repoBatchFromInputs reads upstream's `repositories_batch` (page size
+// for the account-wide repository fetch). Values outside 1..100 (the
+// GraphQL `first` bounds) are clamped; absent / invalid returns 0 so
+// the provider falls back to its default.
+func repoBatchFromInputs(inputs map[string]any) int {
+	n, ok := pluginutil.ReadInt(inputs, "repositories_batch")
+	if !ok || n <= 0 {
+		return 0
+	}
+	return min(n, 100)
 }

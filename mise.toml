@@ -1,0 +1,103 @@
+# Local dev environment for github-metrics, replacing the Makefile.
+# Versions mirror .github/workflows/go-ci.yml.
+#   mise install        # install toolchain
+#   mise tasks          # list tasks
+#   mise run build
+
+[tools]
+go = "latest"
+gh = "latest"
+"go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint" = "latest"
+resvg = "latest"
+gofumpt = "latest"
+lefthook = "latest"
+"go:golang.org/x/vuln/cmd/govulncheck" = "latest"
+
+[env]
+CGO_ENABLED = "0"
+
+[tasks.build]
+description = "Build cmd/metrics-cli into bin/"
+sources = ["go.mod", "go.sum", "cmd/**/*.go", "internal/**/*.go", "assets/**/*"]
+outputs = ["bin/metrics-cli"]
+run = '''
+version=$(git describe --tags --dirty --always 2>/dev/null || echo dev)
+go build -trimpath -ldflags="-s -w -X main.version=${version}" -o bin/metrics-cli ./cmd/metrics-cli
+'''
+
+[tasks.test]
+description = "Unit tests (resvg-dependent tests skip if resvg is absent)"
+run = "go test ./..."
+
+[tasks.test-resvg]
+description = "resvg-dependent tests (rasterization, visual goldens)"
+run = [
+  "go test ./internal/render -run 'Resvg|ApplyPadding'",
+  "go test ./tests/integration -run 'Resvg'",
+  "go test ./tests/visual",
+]
+
+[tasks.test-heavy]
+description = "Heavy-tagged tests (languages.recent / languages.indepth)"
+run = "go test -tags=heavy ./..."
+
+[tasks.test-race]
+description = "Tests with the race detector (needs cgo)"
+env = { CGO_ENABLED = "1" }
+run = "go test -race ./..."
+
+[tasks.vet]
+run = "go vet ./..."
+
+[tasks.fmt]
+description = "gofumpt the tree (skips generated graphql code)"
+run = "git ls-files '*.go' | grep -v 'graphql_gen\\.go$' | xargs gofumpt -w"
+
+[tasks.lint]
+description = "golangci-lint + govulncheck"
+run = ["golangci-lint run --timeout=10m", "govulncheck ./..."]
+
+[tasks.gen]
+description = "go generate + GraphQL codegen"
+run = ["go generate ./...", "go run ./internal/tools/gen-graphql"]
+
+[tasks.gen-action-yml]
+description = "Regenerate action.yml from plugin metadata"
+run = "go run ./internal/tools/gen-action-yml --output ./action.yml"
+
+[tasks.docs]
+description = "Regenerate docs/plugins/*.md and README gallery"
+run = "go run ./internal/tools/gen-plugin-docs"
+
+[tasks.check]
+description = "Everything CI checks locally"
+depends = ["vet", "lint", "test", "test-resvg"]
+
+[tasks.hooks-install]
+run = "lefthook install"
+
+[tasks.demo]
+description = "Render mocked octocat profile to out/demo.svg (no token needed)"
+depends = ["build"]
+run = '''
+mkdir -p out
+GITHUB_ACTIONS=false GITHUB_TOKEN=MOCKED_TOKEN ./bin/metrics-cli --no-env --user octocat --plugin use_mocked_data=true --plugin notice_releases=false \
+  --template classic --output svg --dryrun --filename - > out/demo.svg
+echo "wrote out/demo.svg"
+'''
+
+[tasks.render]
+description = "Render a real profile: mise run render -- <user> [extra metrics-cli args]. Needs GITHUB_TOKEN"
+depends = ["build"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+: "${GITHUB_TOKEN:?set GITHUB_TOKEN}"
+user=${1:?usage: mise run render -- <user> [args]}; shift
+mkdir -p out
+GITHUB_ACTIONS=false ./bin/metrics-cli --no-env --user "$user" --plugin notice_releases=false --output svg --dryrun --filename - "$@" > "out/$user.svg"
+echo "wrote out/$user.svg"
+'''
+
+[tasks.clean]
+run = "rm -rf bin out"

@@ -14,6 +14,15 @@ branding:
   color: 'blue'
 
 inputs:
+  base:
+    description: 'Legacy base sections (deprecated)'
+    required: false
+
+  base_indepth:
+    description: 'Indepth mode'
+    default: 'no'
+    required: false
+
   chrome_activity:
     description: 'Render the activity panel (commits / pull requests reviewed / pull requests opened / issues opened / issue comments).'
     default: 'no'
@@ -842,9 +851,23 @@ inputs:
     description: 'GitHub repository'
     required: false
 
+  repositories_batch:
+    description: 'Page size for the account-wide repository fetch'
+    default: '100'
+    required: false
+
+  repositories_forks:
+    description: 'Include forks in metrics'
+    default: 'no'
+    required: false
+
   repositories_skip_private:
     description: 'Exclude private repositories from every plugin''s view (cross-plugin filter).'
     default: 'no'
+    required: false
+
+  repositories_skipped:
+    description: 'Skipped repositories'
     required: false
 
   retries:

@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mjun0812/github-metrics/internal/plugins"
@@ -40,6 +43,23 @@ func runWith(t *testing.T, inputs map[string]any) *notable.Result {
 	t.Helper()
 	data := plugins.NewData()
 	pc := &plugins.PluginContext{Data: data, Inputs: inputs}
+	out, err := notable.Plugin.Run(context.Background(), pc)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	return out.(*notable.Result)
+}
+
+func runWithGraphQLAndREST(t *testing.T, inputs map[string]any, body string, rest *mocks.RESTMux) *notable.Result {
+	t.Helper()
+	gql := mocks.NewGraphQLMux(t)
+	gql.OnBody("UserNotable", 200, body)
+	pc := mocks.NewPluginContext(
+		t,
+		mocks.WithGraphQL(gql),
+		mocks.WithREST(rest),
+		mocks.WithInputs(inputs),
+	)
 	out, err := notable.Plugin.Run(context.Background(), pc)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -284,9 +304,133 @@ func TestRun_IndepthCollectsExtendedStats(t *testing.T) {
 	if entry.AvatarURL != "https://avatars.githubusercontent.com/u/25720743?v=4" {
 		t.Errorf("AvatarURL = %q", entry.AvatarURL)
 	}
-	if entry.Commits != 42 || entry.Issues != 3 || entry.Pulls != 2 {
-		t.Errorf("extended stats = commits:%d issues:%d pulls:%d", entry.Commits, entry.Issues, entry.Pulls)
+	if entry.History != 42 || entry.Issues != 3 || entry.Pulls != 2 {
+		t.Errorf("extended stats = history:%d issues:%d pulls:%d", entry.History, entry.Issues, entry.Pulls)
 	}
+	// Without a REST client the user's own share is unknown.
+	if entry.Commits != 0 || entry.Stars != 0 || entry.Maintainer {
+		t.Errorf("user stats without REST = commits:%d stars:%d maintainer:%v", entry.Commits, entry.Stars, entry.Maintainer)
+	}
+}
+
+// TestRun_IndepthUserStats mirrors upstream's indepth `user` block: the
+// user's commits come from stats/contributors, percentage is against
+// the default-branch history, and stars are weighted by that share.
+func TestRun_IndepthUserStats(t *testing.T) {
+	t.Parallel()
+	rest := mocks.NewRESTMux(t)
+	rest.OnBody("/repos/huggingface/accelerate/stats/contributors", 200,
+		`[{"author":{"login":"someone"},"total":30},{"author":{"login":"Octocat"},"total":21}]`)
+	rest.OnBody("/repos/huggingface/accelerate/collaborators/octocat/permission", 403, `{"message":"Must have push access"}`)
+	r := runWithGraphQLAndREST(t, map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_indepth":      true,
+		"plugin_notable_repositories": true,
+		"plugin_notable_from":         "all",
+	}, notableGraphQLIndepthBody, rest)
+	if len(r.List) != 1 {
+		t.Fatalf("List len = %d, want 1: %+v", len(r.List), r.List)
+	}
+	e := r.List[0]
+	if e.Commits != 21 || e.History != 42 || e.Percentage != 0.5 || e.Maintainer {
+		t.Errorf("user stats = commits:%d history:%d pct:%v maintainer:%v", e.Commits, e.History, e.Percentage, e.Maintainer)
+	}
+	if e.Stars != 4000 {
+		t.Errorf("Stars = %d, want 4000 (half of 8000)", e.Stars)
+	}
+}
+
+// TestRun_IndepthMaintainerAndPendingStats covers the maintainer flag
+// (all stars credited) and the single retry for 202 "computing" stats.
+func TestRun_IndepthMaintainerAndPendingStats(t *testing.T) {
+	t.Parallel()
+	rest := mocks.NewRESTMux(t)
+	var mu sync.Mutex
+	calls := 0
+	rest.OnFunc("/repos/huggingface/accelerate/stats/contributors", func(*http.Request) (int, string, http.Header) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return 202, `{}`, nil
+		}
+		return 200, `[{"author":{"login":"octocat"},"total":42}]`, nil
+	})
+	rest.OnBody("/repos/huggingface/accelerate/collaborators/octocat/permission", 200, `{"permission":"write","role_name":"write"}`)
+	r := runWithGraphQLAndREST(t, map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_indepth":      true,
+		"plugin_notable_repositories": true,
+		"plugin_notable_from":         "all",
+	}, notableGraphQLIndepthBody, rest)
+	e := r.List[0]
+	if calls != 2 {
+		t.Errorf("stats/contributors calls = %d, want 2 (one retry)", calls)
+	}
+	if e.Commits != 42 || e.Percentage != 1 || !e.Maintainer || e.Stars != 8000 {
+		t.Errorf("got commits:%d pct:%v maintainer:%v stars:%d", e.Commits, e.Percentage, e.Maintainer, e.Stars)
+	}
+}
+
+// TestRun_NoDefaultLimit pins upstream parity: every matching
+// contribution is listed unless plugin_notable_limit is set.
+func TestRun_NoDefaultLimit(t *testing.T) {
+	t.Parallel()
+	r, _ := runWithGraphQL(t, map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_from":         "all",
+		"plugin_notable_repositories": true,
+	}, notableManyBody(8))
+	if len(r.List) != 8 {
+		t.Fatalf("List len = %d, want 8 (no default cap)", len(r.List))
+	}
+}
+
+// TestRun_FilterStars applies plugin_notable_filter (upstream
+// filters.github) on stars before aggregation.
+func TestRun_FilterStars(t *testing.T) {
+	t.Parallel()
+	r, _ := runWithGraphQL(t, map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_from":         "all",
+		"plugin_notable_repositories": true,
+		"plugin_notable_filter":       "stars:>50",
+	}, notableManyBody(8))
+	// notableManyBody gives repo i (0-based) 100-i*10 stars: 100..30.
+	if len(r.List) != 5 {
+		t.Fatalf("List len = %d, want 5 (stars 100,90,80,70,60): %+v", len(r.List), r.List)
+	}
+	for _, e := range r.List {
+		if e.StargazerCount <= 50 {
+			t.Errorf("%s has %d stars, filter is stars:>50", e.Repo, e.StargazerCount)
+		}
+	}
+}
+
+func notableManyBody(n int) string {
+	nodes := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		nodes = append(nodes, fmt.Sprintf(`{
+            "nameWithOwner": "org%d/repo%d",
+            "description": null,
+            "url": "https://github.com/org%d/repo%d",
+            "isInOrganization": true,
+            "owner": { "__typename": "Organization", "login": "org%d", "avatarUrl": "https://example.invalid/%d.png" },
+            "stargazerCount": %d,
+            "forkCount": 1,
+            "watchers": { "totalCount": 1 },
+            "isFork": false,
+            "isPrivate": false,
+            "defaultBranchRef": null,
+            "issues": { "totalCount": 0 },
+            "pullRequests": { "totalCount": 0 }
+          }`, i, i, i, i, i, i, 100-i*10))
+	}
+	return fmt.Sprintf(`{"data":{"user":{"repositoriesContributedTo":{"totalCount":%d,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s]}}}}`, n, strings.Join(nodes, ","))
 }
 
 // TestRun_BasicChipLabelIsOwner verifies issue #447: basic-mode chips
@@ -529,7 +673,9 @@ func TestPartial_IndepthGolden(t *testing.T) {
 			Description:    "Accelerate library",
 			StargazerCount: 8000,
 			ForkCount:      900,
+			History:        42,
 			Commits:        42,
+			Stars:          8000,
 			Issues:         3,
 			Pulls:          2,
 			Maintainer:     true,
@@ -722,3 +868,107 @@ const notableGraphQLIndepthBody = `{
     }
   }
 }`
+
+// TestRun_IndepthUserIssuesAndPulls mirrors upstream's indepth issue /
+// pull request maps: when plugin_notable_types includes them, the user's
+// own issues and pull requests are paged and counted per repository.
+func TestRun_IndepthUserIssuesAndPulls(t *testing.T) {
+	t.Parallel()
+	gql := mocks.NewGraphQLMux(t)
+	gql.OnBody("UserNotable", 200, notableGraphQLIndepthBody)
+	gql.OnFunc("UserNotableIssues", func(vars map[string]any) (int, string) {
+		if vars["after"] == nil {
+			return 200, `{"data":{"user":{"issues":{"totalCount":3,"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"repository":{"nameWithOwner":"huggingface/accelerate"}},{"repository":{"nameWithOwner":"other/repo"}}]}}}}`
+		}
+		return 200, `{"data":{"user":{"issues":{"totalCount":3,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"repository":{"nameWithOwner":"huggingface/accelerate"}}]}}}}`
+	})
+	gql.OnBody("UserNotablePullRequests", 200, `{"data":{"user":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"repository":{"nameWithOwner":"huggingface/accelerate"}}]}}}}`)
+	pc := mocks.NewPluginContext(t, mocks.WithGraphQL(gql), mocks.WithInputs(map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_indepth":      true,
+		"plugin_notable_repositories": true,
+		"plugin_notable_from":         "all",
+		"plugin_notable_types":        "commit, issue, pull_request",
+	}))
+	out, err := notable.Plugin.Run(context.Background(), pc)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	r := out.(*notable.Result)
+	if len(r.List) != 1 {
+		t.Fatalf("List len = %d, want 1", len(r.List))
+	}
+	e := r.List[0]
+	if e.UserIssues != 2 || e.UserPulls != 1 {
+		t.Errorf("user issues:%d pulls:%d, want 2 and 1", e.UserIssues, e.UserPulls)
+	}
+	if got := gql.Calls("UserNotableIssues"); got != 2 {
+		t.Errorf("UserNotableIssues calls = %d, want 2 (paged)", got)
+	}
+}
+
+// TestRun_IndepthSkipsUserCountsForCommitType checks the default
+// types (commit only) do not page the user's issues / pull requests.
+func TestRun_IndepthSkipsUserCountsForCommitType(t *testing.T) {
+	t.Parallel()
+	r, gql := runWithGraphQL(t, map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_indepth":      true,
+		"plugin_notable_repositories": true,
+		"plugin_notable_from":         "all",
+	}, notableGraphQLIndepthBody)
+	if gql.Calls("UserNotableIssues") != 0 || gql.Calls("UserNotablePullRequests") != 0 {
+		t.Errorf("user issues / pull requests paged for commit-only types")
+	}
+	if r.List[0].UserIssues != 0 || r.List[0].UserPulls != 0 {
+		t.Errorf("unexpected user counts: %+v", r.List[0])
+	}
+}
+
+func TestPartial_IndepthUserIssueAndPullGauges(t *testing.T) {
+	t.Parallel()
+	data := plugins.NewData()
+	data.SetPlugin(notable.Name, &notable.Result{List: []notable.NotableContrib{{
+		Name: "o/r", Login: "o", Repo: "o/r", Type: "owner", Indepth: true,
+		StargazerCount: 10, Issues: 40, Pulls: 20, UserIssues: 7, UserPulls: 3,
+	}}})
+	got, _, err := notable.Partial(context.Background(), &templates.PartialContext{Data: data})
+	if err != nil {
+		t.Fatalf("Partial: %v", err)
+	}
+	for _, want := range []string{">7</text>", ">3</text>", `stroke-dasharray="57.57`, `stroke-dasharray="49.3`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("partial missing %q", want)
+		}
+	}
+}
+
+// TestRun_IndepthUserCountsToleratePartialErrors keeps counting when a
+// page carries GraphQL errors next to data (inaccessible nodes).
+func TestRun_IndepthUserCountsToleratePartialErrors(t *testing.T) {
+	t.Parallel()
+	gql := mocks.NewGraphQLMux(t)
+	gql.OnBody("UserNotable", 200, notableGraphQLIndepthBody)
+	gql.OnBody("UserNotableIssues", 200, `{"data":{"user":{"issues":{"totalCount":3,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"repository":{"nameWithOwner":"huggingface/accelerate"}},null,{"repository":{"nameWithOwner":"huggingface/accelerate"}}]}}},"errors":[{"message":"org requires 2FA","path":["user","issues","nodes",1,"repository"]}]}`)
+	pc := mocks.NewPluginContext(t, mocks.WithGraphQL(gql), mocks.WithInputs(map[string]any{
+		"user":                        "octocat",
+		"plugin_notable":              true,
+		"plugin_notable_indepth":      true,
+		"plugin_notable_repositories": true,
+		"plugin_notable_from":         "all",
+		"plugin_notable_types":        "commit, issue",
+	}))
+	out, err := notable.Plugin.Run(context.Background(), pc)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	r := out.(*notable.Result)
+	if r.List[0].UserIssues != 2 {
+		t.Errorf("UserIssues = %d, want 2", r.List[0].UserIssues)
+	}
+	if errs := pc.Data.Errors; len(errs) != 0 {
+		t.Errorf("partial GraphQL errors should not surface as plugin errors: %v", errs)
+	}
+}

@@ -1,0 +1,20 @@
+# UserNotablePullRequests pages through the pull requests the user
+# opened so the notable plugin can count them per repository, mirroring
+# upstream source/plugins/notable/queries/issues.graphql
+# ($type: pullRequests).
+query UserNotablePullRequests($login: String!, $first: Int!, $after: String) {
+  user(login: $login) {
+    pullRequests(first: $first, after: $after) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        repository {
+          nameWithOwner
+        }
+      }
+    }
+  }
+}

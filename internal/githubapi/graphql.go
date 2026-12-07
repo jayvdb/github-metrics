@@ -99,15 +99,21 @@ func (g *GraphQL) Repository(ctx context.Context, login, repo string) (*Reposito
 // `pageInfo.endCursor` from one response into the next to walk the
 // entire connection; the base plugin's repositories.go does so with a
 // batch-halving retry strategy that mirrors upstream.
-func (g *GraphQL) UserRepositories(ctx context.Context, login string, first int, after *string) (*UserRepositoriesResponse, error) {
-	return UserRepositories(ctx, g.client, login, first, after)
+//
+// isFork filters on the fork flag server-side; nil returns both forks
+// and sources (upstream `repositories_forks: yes`).
+func (g *GraphQL) UserRepositories(ctx context.Context, login string, first int, after *string, isFork *bool) (*UserRepositoriesResponse, error) {
+	return UserRepositories(ctx, g.client, login, first, after, isFork)
 }
 
 // OrganizationRepositories is the organization-side equivalent of
 // [UserRepositories]. The `after` cursor is threaded for paging the
 // same way.
-func (g *GraphQL) OrganizationRepositories(ctx context.Context, login string, first int, after *string) (*OrganizationRepositoriesResponse, error) {
-	return OrganizationRepositories(ctx, g.client, login, first, after)
+//
+// isFork filters on the fork flag server-side; nil returns both forks
+// and sources (upstream `repositories_forks: yes`).
+func (g *GraphQL) OrganizationRepositories(ctx context.Context, login string, first int, after *string, isFork *bool) (*OrganizationRepositoriesResponse, error) {
+	return OrganizationRepositories(ctx, g.client, login, first, after, isFork)
 }
 
 // OrganizationMembers fetches a page of an organization's members. The
@@ -120,29 +126,36 @@ func (g *GraphQL) OrganizationMembers(ctx context.Context, login string, first i
 // total. Split into its own query operation because GitHub's per-request
 // resource limit on the contributionsCollection subtree rejects two or
 // more aggregate fields in a single request.
-func (g *GraphQL) UserContributionCommits(ctx context.Context, login string) (*UserContributionCommitsResponse, error) {
-	return UserContributionCommits(ctx, g.client, login)
+func (g *GraphQL) UserContributionCommits(ctx context.Context, login string, from, to *time.Time) (*UserContributionCommitsResponse, error) {
+	return UserContributionCommits(ctx, g.client, login, from, to)
 }
 
 // UserContributionPullRequestReviews fetches the trailing-year
 // pull-request-review-contribution total. Isolated for the same reason
 // as [GraphQL.UserContributionCommits].
-func (g *GraphQL) UserContributionPullRequestReviews(ctx context.Context, login string) (*UserContributionPullRequestReviewsResponse, error) {
-	return UserContributionPullRequestReviews(ctx, g.client, login)
+func (g *GraphQL) UserContributionPullRequestReviews(ctx context.Context, login string, from, to *time.Time) (*UserContributionPullRequestReviewsResponse, error) {
+	return UserContributionPullRequestReviews(ctx, g.client, login, from, to)
 }
 
 // UserContributionPullRequests fetches the trailing-year
 // pull-request-contribution total. Isolated for the same reason as
 // [GraphQL.UserContributionCommits].
-func (g *GraphQL) UserContributionPullRequests(ctx context.Context, login string) (*UserContributionPullRequestsResponse, error) {
-	return UserContributionPullRequests(ctx, g.client, login)
+func (g *GraphQL) UserContributionPullRequests(ctx context.Context, login string, from, to *time.Time) (*UserContributionPullRequestsResponse, error) {
+	return UserContributionPullRequests(ctx, g.client, login, from, to)
+}
+
+// UserContributionRestricted fetches restrictedContributionsCount
+// (private contributions the token cannot itemise). Upstream counts
+// these towards the commit total.
+func (g *GraphQL) UserContributionRestricted(ctx context.Context, login string, from, to *time.Time) (*UserContributionRestrictedResponse, error) {
+	return UserContributionRestricted(ctx, g.client, login, from, to)
 }
 
 // UserContributionIssues fetches the trailing-year issue-contribution
 // total. Isolated for the same reason as
 // [GraphQL.UserContributionCommits].
-func (g *GraphQL) UserContributionIssues(ctx context.Context, login string) (*UserContributionIssuesResponse, error) {
-	return UserContributionIssues(ctx, g.client, login)
+func (g *GraphQL) UserContributionIssues(ctx context.Context, login string, from, to *time.Time) (*UserContributionIssuesResponse, error) {
+	return UserContributionIssues(ctx, g.client, login, from, to)
 }
 
 // UserRepositoriesContributedTo fetches the "contributed to N
@@ -213,6 +226,17 @@ func (g *GraphQL) ViewerSponsorships(ctx context.Context, first int) (*ViewerSpo
 // repositories are included.
 func (g *GraphQL) UserNotable(ctx context.Context, login string, first int, after *string, types []RepositoryContributionType, self *bool) (*UserNotableResponse, error) {
 	return UserNotable(ctx, g.client, login, first, after, types, self)
+}
+
+// UserNotableIssues pages the user's own issues (notable indepth).
+func (g *GraphQL) UserNotableIssues(ctx context.Context, login string, first int, after *string) (*UserNotableIssuesResponse, error) {
+	return UserNotableIssues(ctx, g.client, login, first, after)
+}
+
+// UserNotablePullRequests pages the user's own pull requests (notable
+// indepth).
+func (g *GraphQL) UserNotablePullRequests(ctx context.Context, login string, first int, after *string) (*UserNotablePullRequestsResponse, error) {
+	return UserNotablePullRequests(ctx, g.client, login, first, after)
 }
 
 // ViewerStargazersRepos fetches the viewer's top repos and their

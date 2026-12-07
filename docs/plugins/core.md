@@ -56,6 +56,11 @@ This plugin emits no standalone SVG; its inputs are documented below.
 | `quota_required_graphql` | Minimum GitHub GraphQL API requests quota required to run | `200` | no | number |
 | `quota_required_search` | Minimum GitHub Search API requests quota required to run | `0` | no | number |
 | `notice_releases` | Notice about new releases of metrics | `yes` | no | boolean |
+| `base` | Legacy base sections (deprecated) | `` | no | string |
+| `base_indepth` | Indepth mode | `no` | no | boolean |
+| `repositories_batch` | Page size for the account-wide repository fetch | `100` | no | number |
+| `repositories_forks` | Include forks in metrics | `no` | no | boolean |
+| `repositories_skipped` | Skipped repositories | `` | no | string |
 | `repositories_skip_private` | Exclude private repositories from every plugin's view (cross-plugin filter). | `no` | no | boolean |
 | `use_prebuilt_image` | Use pre-built docker image from [GitHub container registry](https://github.com/lowlighter/metrics/pkgs/container/metrics) | `yes` | no | boolean |
 | `plugins_errors_fatal` | Fatal plugin errors | `no` | no | boolean |

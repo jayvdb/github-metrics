@@ -136,7 +136,7 @@ type chipStat struct {
 // chipStats collects the indepth gauge stack for a chip, each stat guarded
 // on a non-zero counter (mirroring upstream's `<% if (commits) %>` guards).
 // Returns nil in basic mode.
-func chipStats(c NotableContrib, totalStars int, list []NotableContrib) []chipStat {
+func chipStats(c NotableContrib) []chipStat {
 	if !c.Indepth {
 		return nil
 	}
@@ -144,14 +144,18 @@ func chipStats(c NotableContrib, totalStars int, list []NotableContrib) []chipSt
 	if c.Commits > 0 {
 		stats = append(stats, chipStat{c.Percentage, strconv.Itoa(c.Commits), commitsIcon})
 	}
-	if c.StargazerCount > 0 {
-		stats = append(stats, chipStat{float64(c.StargazerCount) / float64(max(totalStars, 1)), partials.FormatCount(int64(c.StargazerCount)), starsIcon})
+	// Upstream's star gauge shows the user's weighted share of the
+	// repository's stars (all of them for maintainers) against the
+	// repository total; the issue / pull gauges show the issues / pull
+	// requests the user opened against the repository totals.
+	if c.Stars > 0 {
+		stats = append(stats, chipStat{float64(c.Stars) / float64(max(c.StargazerCount, 1)), partials.FormatCount(int64(c.Stars)), starsIcon})
 	}
-	if c.Issues > 0 {
-		stats = append(stats, chipStat{float64(c.Issues) / float64(max(totalIssues(list), 1)), strconv.Itoa(c.Issues), issuesIcon})
+	if c.UserIssues > 0 {
+		stats = append(stats, chipStat{float64(c.UserIssues) / float64(max(c.Issues, 1)), strconv.Itoa(c.UserIssues), issuesIcon})
 	}
-	if c.Pulls > 0 {
-		stats = append(stats, chipStat{float64(c.Pulls) / float64(max(totalPulls(list), 1)), strconv.Itoa(c.Pulls), pullsIcon})
+	if c.UserPulls > 0 {
+		stats = append(stats, chipStat{float64(c.UserPulls) / float64(max(c.Pulls, 1)), strconv.Itoa(c.UserPulls), pullsIcon})
 	}
 	return stats
 }
@@ -237,12 +241,6 @@ func Partial(_ context.Context, pc *templates.PartialContext) (string, int, erro
 		return "", 0, nil
 	}
 
-	// total.stars normalizes the star gauge (upstream `total.stars`).
-	totalStars := 0
-	for _, c := range r.List {
-		totalStars += c.StargazerCount
-	}
-
 	header, hh := chrome.SVGSectionHeader(notableOcticon, "Notable contributions")
 
 	var body strings.Builder
@@ -257,7 +255,7 @@ func Partial(_ context.Context, pc *templates.PartialContext) (string, int, erro
 		level := contributionLevel(c)
 		label := "@" + truncateName(c.Name, maxBasicChipNameLen)
 		nameW := fontmetrics.Width(label, chipNameFont)
-		stats := chipStats(c, totalStars, r.List)
+		stats := chipStats(c)
 		w := chipWidth(nameW, len(stats))
 
 		if x+w > maxRight && x > contribInset {
@@ -338,22 +336,6 @@ func writeChipGauge(b *strings.Builder, gx, gy, fraction float64, value, color s
 		`<text x="15" y="15" dominant-baseline="central" text-anchor="middle" font-size="11" fill="%s">%s</text>`,
 		color, partials.EscapeXML(value))
 	b.WriteString(`</svg>`)
-}
-
-func totalIssues(list []NotableContrib) int {
-	total := 0
-	for _, c := range list {
-		total += c.Issues
-	}
-	return total
-}
-
-func totalPulls(list []NotableContrib) int {
-	total := 0
-	for _, c := range list {
-		total += c.Pulls
-	}
-	return total
 }
 
 // formatFraction trims a float to a compact, deterministic form so the

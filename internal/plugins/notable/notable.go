@@ -9,8 +9,10 @@ package notable
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	xerrors "github.com/mjun0812/github-metrics/internal/errors"
 	"github.com/mjun0812/github-metrics/internal/githubapi"
@@ -22,7 +24,9 @@ import (
 const Name = "notable"
 
 // defaultLimit caps the number of aggregated contributions rendered.
-const defaultLimit = 5
+// Upstream has no cap (every contribution matching plugin_notable_filter
+// is listed), so 0 means unlimited; plugin_notable_limit can still set one.
+const defaultLimit = 0
 
 // notablePageSize is the per-page count requested from
 // repositoriesContributedTo (upstream defaults to 100 via
@@ -78,15 +82,25 @@ type NotableContrib struct {
 	Description    string `json:"description,omitempty"`
 	StargazerCount int    `json:"stargazerCount,omitempty"`
 	ForkCount      int    `json:"forkCount,omitempty"`
+	WatcherCount   int    `json:"watcherCount,omitempty"`
+	// Aggregated counts the repositories collapsed into this chip.
+	Aggregated int `json:"aggregated,omitempty"`
 
-	// Indepth-only per-repository statistics. The Go port populates
-	// these from the GraphQL connection where available; user-specific
-	// commit attribution (upstream's REST-derived percentage /
-	// maintainer flag) is not computed, so gauges only render when the
-	// counters are non-zero.
+	// Indepth-only statistics, mirroring upstream's `history` and
+	// `user` fields. History is the repositories' default-branch commit
+	// total; Commits / Percentage / Maintainer / Stars are the page
+	// user's own share (REST contributor stats and collaborator
+	// permission). Issues / Pulls are repository totals from GraphQL;
+	// UserIssues / UserPulls count the issues / pull requests the user
+	// opened there, collected when plugin_notable_types includes issue /
+	// pull_request.
+	History    int     `json:"history,omitempty"`
 	Commits    int     `json:"commits,omitempty"`
+	Stars      int     `json:"stars,omitempty"`
 	Issues     int     `json:"issues,omitempty"`
 	Pulls      int     `json:"pulls,omitempty"`
+	UserIssues int     `json:"userIssues,omitempty"`
+	UserPulls  int     `json:"userPulls,omitempty"`
 	Maintainer bool    `json:"maintainer,omitempty"`
 	Percentage float64 `json:"percentage,omitempty"`
 }
@@ -144,7 +158,18 @@ func (p *notablePlugin) Run(ctx context.Context, pc *plugins.PluginContext) (any
 		// operators can distinguish a complete list from a page-capped one.
 		pc.Data.AppendError(fmt.Errorf("notable: contributions beyond %d repositories unavailable (page cap reached)", notableMaxPages*notablePageSize))
 	}
-	base.List = collectNotable(nodes, indepth, from, useHandle, skipped, limit, skipPrivate)
+	filter := strings.TrimSpace(stringInput(pc.Inputs, "plugin_notable_filter"))
+	kept := filterNodes(nodes, from, skipped, skipPrivate, filter)
+	var stats map[string]userRepoStats
+	if indepth {
+		handles := make([]string, 0, len(kept))
+		for _, n := range kept {
+			handles = append(handles, n.NameWithOwner)
+		}
+		stats = fetchUserStats(ctx, pc.REST, login, handles)
+		addUserCounts(ctx, pc, login, types, stats)
+	}
+	base.List = collectNotable(kept, indepth, useHandle, limit, filter, stats)
 	return base, nil
 }
 
@@ -185,14 +210,46 @@ func fetchNotableRepos(
 	return nodes, true, nil
 }
 
+// filterNodes applies the per-repository filters upstream runs before
+// aggregation: skipped repositories, private repositories, owner type
+// and the plugin_notable_filter query on name / user / stars /
+// watchers / forks.
+func filterNodes(nodes []*notableRepoNode, from string, skipped map[string]struct{}, skipPrivate bool, filter string) []*notableRepoNode {
+	out := make([]*notableRepoNode, 0, len(nodes))
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		if skipPrivate && n.IsPrivate {
+			continue
+		}
+		if !ownerTypeMatches(from, n.IsInOrganization) {
+			continue
+		}
+		if isSkipped(n.NameWithOwner, skipped) {
+			continue
+		}
+		if filter != "" && !matchesFilter(filter, map[string]any{
+			"name":     n.NameWithOwner,
+			"user":     notableOwnerLogin(n),
+			"stars":    n.StargazerCount,
+			"watchers": watcherCount(n),
+			"forks":    n.ForkCount,
+		}) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
 func collectNotable(
 	nodes []*notableRepoNode,
 	indepth bool,
-	from string,
 	useHandle bool,
-	skipped map[string]struct{},
 	limit int,
-	skipPrivate bool,
+	filter string,
+	stats map[string]userRepoStats,
 ) []NotableContrib {
 	// Aggregate by chip key (owner segment by default, full handle when
 	// plugin_notable_repositories is enabled), mirroring upstream's
@@ -200,34 +257,32 @@ func collectNotable(
 	// into a single owner chip.
 	order := make([]string, 0, len(nodes))
 	byKey := make(map[string]*NotableContrib, len(nodes))
+	known := make(map[string]bool, len(nodes))
 
 	for _, n := range nodes {
-		if n == nil {
-			continue
-		}
-		// repositories_skip_private: drop private contributions entirely.
-		if skipPrivate && n.IsPrivate {
-			continue
-		}
-		// from filter: all / organization / user via isInOrganization.
-		if !ownerTypeMatches(from, n.IsInOrganization) {
-			continue
-		}
-		// skipped filter: drop repositories by name or owner/repo handle.
-		if isSkipped(n.NameWithOwner, skipped) {
-			continue
-		}
-
 		owner := notableOwnerLogin(n)
 		key := owner
 		if useHandle {
 			key = n.NameWithOwner
 		}
+		user, ok := stats[n.NameWithOwner]
+		history := notableCommitCount(n.DefaultBranchRef)
+		percentage := 0.0
+		if ok && user.ok && history > 0 {
+			percentage = float64(user.Commits) / float64(history)
+		}
 		if existing, ok := byKey[key]; ok {
+			existing.Aggregated++
 			if indepth {
-				existing.Commits += notableCommitCount(n.DefaultBranchRef)
+				existing.History += history
+				existing.Commits += user.Commits
+				existing.Percentage += percentage
+				existing.Maintainer = existing.Maintainer || user.Maintainer
 				existing.Issues += issueCount(n)
 				existing.Pulls += pullCount(n)
+				existing.UserIssues += user.Issues
+				existing.UserPulls += user.Pulls
+				known[key] = known[key] || user.ok
 			}
 			continue
 		}
@@ -248,11 +303,19 @@ func collectNotable(
 			Description:    desc,
 			StargazerCount: n.StargazerCount,
 			ForkCount:      n.ForkCount,
+			WatcherCount:   watcherCount(n),
+			Aggregated:     1,
 		}
 		if indepth {
-			contrib.Commits = notableCommitCount(n.DefaultBranchRef)
+			contrib.History = history
+			contrib.Commits = user.Commits
+			contrib.Percentage = percentage
+			contrib.Maintainer = user.Maintainer
 			contrib.Issues = issueCount(n)
 			contrib.Pulls = pullCount(n)
+			contrib.UserIssues = user.Issues
+			contrib.UserPulls = user.Pulls
+			known[key] = user.ok
 		}
 		byKey[key] = &contrib
 		order = append(order, key)
@@ -260,7 +323,28 @@ func collectNotable(
 
 	out := make([]NotableContrib, 0, len(order))
 	for _, k := range order {
-		out = append(out, *byKey[k])
+		c := *byKey[k]
+		if indepth {
+			c.Percentage /= float64(c.Aggregated)
+			if c.Maintainer {
+				c.Stars = c.StargazerCount
+			} else {
+				c.Stars = int(math.Round(c.Percentage * float64(c.StargazerCount)))
+			}
+			// Upstream re-applies the filter with the indepth fields, but
+			// only when the user's commits are known: without them the
+			// repository is kept.
+			if filter != "" && known[k] && c.Commits > 0 && !matchesFilter(filter, map[string]any{
+				"handle":        c.Repo,
+				"commits":       c.History,
+				"commits.user":  c.Commits,
+				"commits.user%": c.Percentage * 100,
+				"maintainer":    c.Maintainer,
+			}) {
+				continue
+			}
+		}
+		out = append(out, c)
 	}
 	if indepth {
 		sortIndepth(out)
@@ -271,15 +355,82 @@ func collectNotable(
 	return out
 }
 
+// addUserCounts fills the per-repository counts of the user's own
+// issues / pull requests into stats, for the contribution types the
+// plugin was asked to consider (upstream only collects them then). The
+// two pagings are independent and run concurrently.
+func addUserCounts(ctx context.Context, pc *plugins.PluginContext, login string, types []githubapi.RepositoryContributionType, stats map[string]userRepoStats) {
+	if len(stats) == 0 {
+		return
+	}
+	kinds := []struct {
+		t     githubapi.RepositoryContributionType
+		fetch func(context.Context, *githubapi.GraphQL, string) (map[string]int, bool, error)
+		set   func(*userRepoStats, int)
+		label string
+	}{
+		{githubapi.RepositoryContributionTypeIssue, userIssueCounts, func(s *userRepoStats, n int) { s.Issues = n }, "issues"},
+		{githubapi.RepositoryContributionTypePullRequest, userPullRequestCounts, func(s *userRepoStats, n int) { s.Pulls = n }, "pull requests"},
+	}
+	type result struct {
+		counts    map[string]int
+		truncated bool
+		err       error
+		ran       bool
+	}
+	results := make([]result, len(kinds))
+	var wg sync.WaitGroup
+	for i, kind := range kinds {
+		if !hasType(types, kind.t) {
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			counts, truncated, err := kinds[i].fetch(ctx, pc.GraphQL, login)
+			results[i] = result{counts, truncated, err, true}
+		}(i)
+	}
+	wg.Wait()
+	for i, r := range results {
+		if !r.ran {
+			continue
+		}
+		if r.err != nil {
+			pc.Data.AppendError(xerrors.NewRetryableError(r.err))
+			continue
+		}
+		if r.truncated {
+			pc.Data.AppendError(fmt.Errorf("notable: user %s beyond %d unavailable (page cap reached)", kinds[i].label, userCountsMaxPages*userCountsPageSize))
+		}
+		for handle, s := range stats {
+			kinds[i].set(&s, r.counts[handle])
+			stats[handle] = s
+		}
+	}
+}
+
+func hasType(types []githubapi.RepositoryContributionType, t githubapi.RepositoryContributionType) bool {
+	for _, x := range types {
+		if x == t {
+			return true
+		}
+	}
+	return false
+}
+
 // sortIndepth mirrors upstream's indepth ordering: maintainers first,
 // then by descending contribution percentage. A stable sort keeps the
 // underlying STARGAZERS-DESC order for ties.
 func sortIndepth(list []NotableContrib) {
-	sort.SliceStable(list, func(i, j int) bool {
-		if list[i].Maintainer != list[j].Maintainer {
-			return list[i].Maintainer
+	score := func(c NotableContrib) float64 {
+		if c.Maintainer {
+			return c.Percentage + 1
 		}
-		return list[i].Percentage > list[j].Percentage
+		return c.Percentage
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		return score(list[i]) > score(list[j])
 	})
 }
 
@@ -357,21 +508,25 @@ func skippedSet(in map[string]any) map[string]struct{} {
 			set[strings.ToLower(s)] = struct{}{}
 		}
 	}
-	switch v := in["plugin_notable_skipped"].(type) {
-	case string:
-		for _, line := range strings.FieldsFunc(v, func(r rune) bool {
-			return r == ',' || r == '\n' || r == '\r'
-		}) {
-			add(line)
-		}
-	case []string:
-		for _, s := range v {
-			add(s)
-		}
-	case []any:
-		// INPUTS-JSON arrays decode to []any (#664).
-		for _, s := range pluginutil.ReadCSVValue(v) {
-			add(s)
+	// Upstream merges the core repositories_skipped list into every
+	// plugin's own skip list (data.shared["repositories.skipped"]).
+	for _, key := range []string{"plugin_notable_skipped", "repositories_skipped"} {
+		switch v := in[key].(type) {
+		case string:
+			for _, line := range strings.FieldsFunc(v, func(r rune) bool {
+				return r == ',' || r == '\n' || r == '\r'
+			}) {
+				add(line)
+			}
+		case []string:
+			for _, s := range v {
+				add(s)
+			}
+		case []any:
+			// INPUTS-JSON arrays decode to []any (#664).
+			for _, s := range pluginutil.ReadCSVValue(v) {
+				add(s)
+			}
 		}
 	}
 	return set
@@ -456,6 +611,13 @@ func notableCommitCount(ref *githubapi.UserNotableUserRepositoriesContributedToR
 		return 0
 	}
 	return commit.History.TotalCount
+}
+
+func watcherCount(n *notableRepoNode) int {
+	if n == nil || n.Watchers == nil {
+		return 0
+	}
+	return n.Watchers.TotalCount
 }
 
 func issueCount(n *notableRepoNode) int {
