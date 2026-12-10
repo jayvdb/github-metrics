@@ -242,8 +242,8 @@ func analyzeLanguages(ctx context.Context, pc *plugins.PluginContext, list []Sta
 }
 
 // limitRepositories drops private repos when skipPrivate is set
-// (repositories_skip_private, #656) then truncates to limit. limit <= 0
-// means "unlimited" (see parseInputs). Returns nil when nothing
+// (repositories_skip_private, #656) then truncates to limit, so 0
+// keeps none, as upstream. Returns nil when nothing
 // survives so the partial omits the `<div class="repositories">`
 // wrapper entirely.
 func limitRepositories(repos []Repository, limit int, skipPrivate bool) []Repository {
@@ -260,8 +260,8 @@ func limitRepositories(repos []Repository, limit int, skipPrivate bool) []Reposi
 			out = append(out, r)
 		}
 	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
+	if len(out) > max(limit, 0) {
+		out = out[:max(limit, 0)]
 	}
 	if len(out) == 0 {
 		return nil
@@ -327,9 +327,6 @@ func parseInputs(in map[string]any) starlistsInputs {
 	if v, ok := pluginutil.ReadInt(in, "plugin_starlists_limit"); ok {
 		out.limit = v
 	}
-	// plugin_starlists_limit_repositories has no "zero: disable" in
-	// metadata.yml, so 0 means "unlimited" — matching the sibling
-	// plugin_starlists_limit handling below (in.limit > 0 guard).
 	if v, ok := pluginutil.ReadInt(in, "plugin_starlists_limit_repositories"); ok {
 		out.limitRepositories = v
 	}

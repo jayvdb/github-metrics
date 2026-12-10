@@ -190,6 +190,17 @@ func TestRun_LimitRepositories(t *testing.T) {
 		t.Errorf("Repositories[0].Description = %q, want first", got[0].Repositories[0].Description)
 	}
 
+	// 0 lists none, as upstream's slice(0, 0).
+	out0, err := starlists.Plugin.Run(context.Background(), newPC(t, nav, map[string]any{
+		"plugin_starlists_limit_repositories": "0",
+	}))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if repos := out0.(*starlists.Result).List[0].Repositories; len(repos) != 0 {
+		t.Errorf("limit 0: Repositories = %v, want none", repos)
+	}
+
 	// repositories_skip_private drops the private repo, so cap=2 yields
 	// the two public repos (private one excluded, not just truncated).
 	pc2 := newPC(t, nav, map[string]any{
