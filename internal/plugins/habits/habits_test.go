@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -63,6 +64,18 @@ func newRESTWithRoutes(t *testing.T, routes map[string]string) *githubapi.REST {
 	return rest
 }
 
+// newGraphQL returns a GraphQL client serving the User identity and an
+// empty UserRepositories page, which the linguist walk reads for the
+// repositories' reported languages.
+func newGraphQL(t *testing.T, login string) *githubapi.GraphQL {
+	t.Helper()
+	gqlMux := mocks.NewGraphQLMux(t)
+	gqlMux.OnBody("User", http.StatusOK, fmt.Sprintf(`{"data":{"user":{"login":%q}}}`, login))
+	gqlMux.OnBody("UserRepositories", http.StatusOK,
+		`{"data":{"user":{"repositories":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}`)
+	return mocks.NewGraphQL(t, gqlMux)
+}
+
 func pcWith(t *testing.T, body string, inputs map[string]any) *plugins.PluginContext {
 	t.Helper()
 	pc := &plugins.PluginContext{
@@ -75,7 +88,7 @@ func pcWith(t *testing.T, body string, inputs map[string]any) *plugins.PluginCon
 		pc.Inputs[k] = v
 	}
 	login, _ := pc.Inputs["user"].(string)
-	pc.Provider = dataprovider.New(login, "", mocks.NewUserGraphQL(t, login), pc.REST, nil, dataprovider.Options{})
+	pc.Provider = dataprovider.New(login, "", newGraphQL(t, login), pc.REST, nil, dataprovider.Options{})
 	return pc
 }
 
@@ -327,7 +340,7 @@ func pcWithRoutes(t *testing.T, routes map[string]string, inputs map[string]any)
 		pc.Inputs[k] = v
 	}
 	login, _ := pc.Inputs["user"].(string)
-	pc.Provider = dataprovider.New(login, "", mocks.NewUserGraphQL(t, login), pc.REST, nil, dataprovider.Options{})
+	pc.Provider = dataprovider.New(login, "", newGraphQL(t, login), pc.REST, nil, dataprovider.Options{})
 	return pc
 }
 
@@ -631,7 +644,7 @@ func TestRun_PrivateFetchErrorCommits(t *testing.T) {
 				if err != nil {
 					t.Fatalf("NewREST: %v", err)
 				}
-				pc.Provider = dataprovider.New("octocat", "", mocks.NewUserGraphQL(t, "octocat"), pc.REST, nil, dataprovider.Options{
+				pc.Provider = dataprovider.New("octocat", "", newGraphQL(t, "octocat"), pc.REST, nil, dataprovider.Options{
 					HidePrivate: pluginutil.HidePrivate(pc.Inputs),
 				})
 				if _, err = habits.Plugin.Run(context.Background(), pc); err != nil {
@@ -674,7 +687,7 @@ func TestRun_PrivateCommitErrorName(t *testing.T) {
 				inputs["repositories_private"] = tc.mode
 			}
 			pc := pcWithRoutes(t, map[string]string{"/users/octocat/events*": events}, inputs)
-			pc.Provider = dataprovider.New("octocat", "", mocks.NewUserGraphQL(t, "octocat"), pc.REST, nil, dataprovider.Options{
+			pc.Provider = dataprovider.New("octocat", "", newGraphQL(t, "octocat"), pc.REST, nil, dataprovider.Options{
 				HidePrivate: pluginutil.HidePrivate(pc.Inputs),
 			})
 			if _, err := habits.Plugin.Run(context.Background(), pc); err != nil {

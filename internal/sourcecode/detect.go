@@ -61,6 +61,26 @@ func DetectLanguage(path, content string) string {
 	return enry.GetLanguage(filepath.Base(path), []byte(content))
 }
 
+// LanguageByFilename returns the linguist language of a file named
+// filename, judged by the name alone, as the commit walks do when no
+// content is fetched. With no content, enry settles an extension that
+// several languages share on its classifier's priors, which can land on
+// a data language — .rs becomes XML, not Rust, hiding Rust pushes from
+// the programming category — so the first candidate that the repository
+// itself reports (repoLanguages, GitHub's language list for it) wins
+// before enry's own pick.
+func LanguageByFilename(filename string, repoLanguages map[string]struct{}) string {
+	candidates := enry.GetLanguages(filename, nil)
+	if len(candidates) > 1 {
+		for _, candidate := range candidates {
+			if _, reported := repoLanguages[candidate]; reported {
+				return candidate
+			}
+		}
+	}
+	return enry.GetLanguage(filename, nil)
+}
+
 // Category returns the lowercase linguist type of lang: programming,
 // markup, prose or data, or "unknown" for a language linguist does not
 // know.

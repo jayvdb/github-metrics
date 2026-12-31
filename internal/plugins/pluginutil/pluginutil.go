@@ -223,6 +223,23 @@ type SkippedRepos struct {
 	key string
 }
 
+// RepoLanguages returns each repository's GitHub-reported language
+// names, keyed by NameWithOwner. The commit walks, which classify
+// changed files by name alone, settle an extension that several
+// languages share on the one its repository reports
+// (sourcecode.LanguageByFilename).
+func RepoLanguages(repositories []plugins.Repository) map[string]map[string]struct{} {
+	byRepo := make(map[string]map[string]struct{}, len(repositories))
+	for _, repository := range repositories {
+		names := make(map[string]struct{}, len(repository.Languages))
+		for _, language := range repository.Languages {
+			names[language.Name] = struct{}{}
+		}
+		byRepo[repository.NameWithOwner] = names
+	}
+	return byRepo
+}
+
 // ReadSkippedRepos reads a plugin's skipped repositories from in[key] and
 // adds the global repositories_skipped list, as upstream does for every
 // input that inherits repositories_skipped.

@@ -157,16 +157,22 @@ func (p *recentPlugin) Run(ctx context.Context, pc *plugins.PluginContext) (any,
 	// (summed per commit / push), analysed commits.
 	var totalEdited, editedFiles, commitCount int
 	var oldest time.Time
+	// The pushed repositories' GitHub-reported languages settle the
+	// extensions that several languages share, which filename-only
+	// classification would otherwise hand to enry's priors (.rs → XML).
+	// The paged list is memoized, so the languages dispatcher that
+	// gates this sub-mode has already paid for the fetch.
+	repoLanguages := pluginutil.RepoLanguages(resolveRepositoryList(ctx, pc))
 	// accumulate folds a commit/push file list into the per-language byte
 	// totals, applying the standard-mode alias / ignored / category
 	// filters so recent mode stays consistent with most-used mode.
-	accumulate := func(files []plugins.ChangedFile) {
+	accumulate := func(files []plugins.ChangedFile, reported map[string]struct{}) {
 		editedFiles += len(files)
 		for _, f := range files {
 			if n := f.Additions + f.Deletions; n > 0 {
 				totalEdited += n
 			}
-			lang := enry.GetLanguage(f.Filename, nil)
+			lang := sourcecode.LanguageByFilename(f.Filename, reported)
 			if lang == "" {
 				continue
 			}
@@ -224,7 +230,7 @@ func (p *recentPlugin) Run(ctx context.Context, pc *plugins.PluginContext) (any,
 					continue
 				}
 				commitCount++
-				accumulate(files)
+				accumulate(files, repoLanguages[pe.Repo.Name])
 			}
 			continue
 		}
@@ -236,7 +242,7 @@ func (p *recentPlugin) Run(ctx context.Context, pc *plugins.PluginContext) (any,
 			continue
 		}
 		commitCount += pushCommits
-		accumulate(files)
+		accumulate(files, repoLanguages[pe.Repo.Name])
 	}
 	latest := 0
 	if !oldest.IsZero() {

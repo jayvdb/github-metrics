@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	enry "github.com/go-enry/go-enry/v2"
+	"github.com/mjun0812/github-metrics/internal/sourcecode"
 
 	"github.com/mjun0812/github-metrics/internal/plugins"
 	"github.com/mjun0812/github-metrics/internal/plugins/pluginutil"
@@ -209,9 +209,20 @@ func (r *Result) ApplyTimezone(location *time.Location) {
 // Data.Errors and skipped rather than aborting the whole walk.
 func computeLinguist(ctx context.Context, pc *plugins.PluginContext, events []plugins.Event, limit int, threshold float64) HabitLinguist {
 	totals := map[string]int{}
-	accumulate := func(files []plugins.ChangedFile) {
+	// The pushed repositories' GitHub-reported languages settle the
+	// extensions that several languages share, which filename-only
+	// classification would otherwise hand to enry's priors (.rs → XML).
+	repositories, repositoriesErr := pc.Provider.Repositories(ctx)
+	if repositoriesErr != nil {
+		// Best-effort: the breakdown still counts, settling an
+		// ambiguous extension on enry's own pick, and the plugins the
+		// repository list feeds report the fetch failure themselves.
+		repositories = nil
+	}
+	repoLanguages := pluginutil.RepoLanguages(repositories)
+	accumulate := func(files []plugins.ChangedFile, reported map[string]struct{}) {
 		for _, f := range files {
-			lang := enry.GetLanguage(f.Filename, nil)
+			lang := sourcecode.LanguageByFilename(f.Filename, reported)
 			if lang == "" {
 				continue
 			}
@@ -236,7 +247,7 @@ func computeLinguist(ctx context.Context, pc *plugins.PluginContext, events []pl
 					pc.Data.AppendError(e.FetchError(fmt.Errorf("habits: commit %s/%s: %w", e.Repo.Label(), sha, err)))
 					continue
 				}
-				accumulate(files)
+				accumulate(files, repoLanguages[e.Repo.Name])
 			}
 			continue
 		}
@@ -245,7 +256,7 @@ func computeLinguist(ctx context.Context, pc *plugins.PluginContext, events []pl
 			pc.Data.AppendError(e.FetchError(fmt.Errorf("habits: push %s: %w", e.Repo.Label(), err)))
 			continue
 		}
-		accumulate(files)
+		accumulate(files, repoLanguages[e.Repo.Name])
 	}
 
 	totalBytes := 0

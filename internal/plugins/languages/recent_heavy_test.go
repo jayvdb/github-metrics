@@ -110,6 +110,14 @@ func newREST(t *testing.T, mux http.RoundTripper) *githubapi.REST {
 	return rest
 }
 
+// recentRepositoriesFixture pages the repositories whose reported
+// languages settle ambiguous extensions in the recent walk: alpha
+// reports Rust, beta reports none.
+const recentRepositoriesFixture = `{"data":{"user":{"repositories":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[
+	{"fullDatabaseId":"1","nameWithOwner":"octocat/alpha","url":"https://github.com/octocat/alpha","isPrivate":false,"isFork":false,"languages":{"edges":[{"size":4000,"node":{"name":"Rust"}}]}},
+	{"fullDatabaseId":"2","nameWithOwner":"octocat/beta","url":"https://github.com/octocat/beta","isPrivate":false,"isFork":false}
+]}}}}`
+
 func newPC(t *testing.T, mux http.RoundTripper, inputs map[string]any) *plugins.PluginContext {
 	t.Helper()
 	data := plugins.NewData()
@@ -127,8 +135,19 @@ func newPC(t *testing.T, mux http.RoundTripper, inputs map[string]any) *plugins.
 		pc.Inputs[k] = v
 	}
 	login, _ := pc.Inputs["user"].(string)
-	pc.Provider = dataprovider.New(login, "", mocks.NewUserGraphQL(t, login), pc.REST, nil, dataprovider.Options{})
+	pc.Provider = dataprovider.New(login, "", newGQL(t, login), pc.REST, nil, dataprovider.Options{})
 	return pc
+}
+
+// newGQL returns a GraphQL client serving the User identity and
+// recentRepositoriesFixture, which the recent walk reads for the
+// repositories' reported languages.
+func newGQL(t *testing.T, login string) *githubapi.GraphQL {
+	t.Helper()
+	gqlMux := mocks.NewGraphQLMux(t)
+	gqlMux.OnBody("User", http.StatusOK, fmt.Sprintf(`{"data":{"user":{"login":%q}}}`, login))
+	gqlMux.OnBody("UserRepositories", http.StatusOK, recentRepositoriesFixture)
+	return mocks.NewGraphQL(t, gqlMux)
 }
 
 // pushEvent renders a single public PushEvent body with the supplied commit
@@ -634,7 +653,7 @@ func TestRecentRun_PrivateRepositoryNames(t *testing.T) {
 				inputs["repositories_private"] = tc.mode
 			}
 			pc := newPC(t, mux, inputs)
-			pc.Provider = dataprovider.New("octocat", "", mocks.NewUserGraphQL(t, "octocat"), pc.REST, nil, dataprovider.Options{
+			pc.Provider = dataprovider.New("octocat", "", newGQL(t, "octocat"), pc.REST, nil, dataprovider.Options{
 				HidePrivate: pluginutil.HidePrivate(pc.Inputs),
 			})
 			out, err := languages.RecentPlugin.Run(context.Background(), pc)
@@ -751,7 +770,7 @@ func TestRecentRun_PrivateFetchErrorCommits(t *testing.T) {
 					inputs["repositories_private"] = tc.mode
 				}
 				pc := newPC(t, mux, inputs)
-				pc.Provider = dataprovider.New("octocat", "", mocks.NewUserGraphQL(t, "octocat"), pc.REST, nil, dataprovider.Options{
+				pc.Provider = dataprovider.New("octocat", "", newGQL(t, "octocat"), pc.REST, nil, dataprovider.Options{
 					HidePrivate: pluginutil.HidePrivate(pc.Inputs),
 				})
 				if _, err := languages.RecentPlugin.Run(context.Background(), pc); err != nil {
@@ -767,5 +786,43 @@ func TestRecentRun_PrivateFetchErrorCommits(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestRecentRun_AmbiguousExtensionUsesRepoLanguages — .rs is shared by
+// XML, Rust and RenderScript, and with no file content enry alone picks
+// XML, a data language the programming category filter drops. The
+// repository's GitHub-reported languages settle it, so a Rust push
+// stays visible in the recently-used section.
+func TestRecentRun_AmbiguousExtensionUsesRepoLanguages(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	mux := newRESTMux()
+	mux.on(
+		"/users/octocat/events",
+		http.StatusOK,
+		"["+pushEvent("octocat/alpha", now.Add(-1*time.Hour), "sha1")+"]",
+	)
+	mux.on("/repos/octocat/alpha/commits/sha1", http.StatusOK,
+		commitBody(file("src/lib.rs", 100, 0), file("Cargo.toml", 5, 0)))
+
+	pc := newPC(t, mux, map[string]any{
+		"plugin_languages_recent_categories": "programming",
+	})
+
+	out, err := languages.RecentPlugin.Run(context.Background(), pc)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	r, ok := out.(*languages.RecentResult)
+	if !ok {
+		t.Fatalf("Run returned %T", out)
+	}
+	if len(r.Favorites) != 1 || r.Favorites[0].Name != "Rust" || r.Favorites[0].Size != 100 {
+		t.Fatalf("Favorites = %+v, want Rust with 100 bytes", r.Favorites)
+	}
+	// Cargo.toml stays out: TOML's single candidate is data.
+	if r.Commits != 1 || r.Files != 2 {
+		t.Errorf("Commits/Files = %d/%d, want 1/2", r.Commits, r.Files)
 	}
 }
